@@ -8,12 +8,12 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
-use smooth_core::edit::{Move, TextBox};
-use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
-use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use harbor_core::config::{Bar, Corner, Island};
+use harbor_core::edit::{Move, TextBox};
+use harbor_core::i18n::tr;
+use harbor_core::layout::{drop_index, move_item};
+use harbor_core::{rect, Rect};
+use harbor_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -61,6 +61,12 @@ impl App {
         match e {
             Ev::Move(h, x, y) => self.moved(h, x, y),
             Ev::Leave(h) => {
+                self.brink = false;
+                // Windows that come and go under the pointer say so too.
+                if self.index(h).is_some_and(|n| self.corner_of(n) == Corner::Off) {
+                    self.cornered = false;
+                    self.cancel(Tick::Corner);
+                }
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
@@ -86,16 +92,68 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.covered.contains(&self.screens[n].m.id) {
+            return;
+        }
+        if self.screens[n].side == Side::Here {
+            return self.at_the_brink(n);
+        }
+        if self.waiting(Tick::Reveal) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
+        let at = self.screens[n].desktop_point(self.last.0, self.last.1);
+        self.screens[n].touched(&self.st, self.motion, at);
+        self.lit = Some(Instant::now());
+        self.brink = true;
         self.after(Tick::Reveal, 30);
+    }
+    /// The same light when the dock is there already, once for each time the pointer comes to the edge.
+    fn at_the_brink(&mut self, n: usize) {
+        let s = &self.screens[n];
+        let Some(depth) = self.depth(s).filter(|_| self.st.cfg.bar.dock()) else { return };
+        if depth > s.brink() {
+            self.brink = false;
+        } else if !self.brink && self.lit.is_none_or(|t| t.elapsed() > Duration::from_millis(350)) {
+            self.brink = true;
+            self.lit = Some(Instant::now());
+            let at = s.desktop_point(self.last.0, self.last.1);
+            self.screens[n].touched(&self.st, self.motion, at);
+        }
+    }
+    /// What the corner the pointer is in does.
+    fn corner_of(&self, n: usize) -> Corner {
+        let (s, (x, y)) = (&self.screens[n], self.pointer());
+        if self.covered.contains(&s.m.id) || !matches!(self.grab, Grab::None) {
+            return Corner::Off;
+        }
+        self.st.cfg.corners.at((x - s.m.x, y - s.m.y), (s.m.w, s.m.h), s.brink())
+    }
+    /// Once for each time the pointer comes to it, and not when it only passes by.
+    fn at_a_corner(&mut self, n: usize) -> bool {
+        let there = self.corner_of(n) != Corner::Off;
+        if there && !self.cornered {
+            self.after(Tick::Corner, 120);
+        } else if !there {
+            self.cancel(Tick::Corner);
+        }
+        self.cornered = there;
+        there
+    }
+    pub fn corner(&mut self) {
+        let (x, y) = self.pointer();
+        let id = util::monitor_at(x, y);
+        let Some(n) = self.screens.iter().position(|s| s.m.id == id) else { return };
+        match self.corner_of(n) {
+            Corner::Off => {}
+            Corner::Desktop => self.act(Act::ShowDesktop, self.keyboard()),
+            Corner::Lock => self.act(Act::Session(Session::Lock), self.keyboard()),
+            Corner::Start if self.panel() == Some(&What::Start) => self.close(true),
+            Corner::Start => self.open(What::Start, Some(id), None),
+        }
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -108,7 +166,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
-        self.at_the_edge(n);
+        if !self.at_a_corner(n) {
+            self.at_the_edge(n);
+        }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
             Grab::None => {
@@ -138,7 +198,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.movable(*i) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -256,6 +316,9 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        if let Some((_, slot, key)) = hit.zip(spot.as_ref().and_then(|s| s.pic.clone())).map(|((w, s, _), k)| (w, s, k)).filter(|_| over_apps && matches!(self.grab, Grab::None)) {
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.poke(cx, &key, Poke::Wiggle));
+        }
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
@@ -274,7 +337,14 @@ impl App {
         self.hide_tip();
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
-        let rest = if calling { 1000 } else { 450 };
+        // A dock answers sooner: its icons have no names on them.
+        let over_dock = self.st.cfg.bar.dock() && matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let rest = match (over_dock, calling) {
+            (true, true) => 260,
+            (true, false) => 90,
+            (false, true) => 1000,
+            (false, false) => 450,
+        };
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -286,7 +356,7 @@ impl App {
                 // From one app to the next without waiting.
                 (Some(_), Some(What::Windows(_))) => {
                     self.cancel(Tick::Unhover);
-                    self.after(Tick::Tip, 60);
+                    self.after(Tick::Tip, if over_dock { 25 } else { 60 });
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
@@ -301,7 +371,7 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
-    fn hide_tip(&mut self) {
+    pub fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
@@ -360,6 +430,10 @@ impl App {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
+                // Next to everything on a full screen of apps is the way out.
+                if slot == Slot::Pop && self.panel() == Some(&What::Start) && crate::views::start::full(&self.st) {
+                    self.close(true);
+                }
             }
             return;
         };
@@ -414,7 +488,7 @@ impl App {
     /// The glass gives way a little under the finger.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
         let on = if down { self.motion.feedback() } else { self.motion.bounce() };
-        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
+        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if !matches!(i, Island::Apps | Island::Front));
         // Letting go always counts, whatever the island has become since.
         if !down || island && !self.motion.reduced {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
@@ -453,7 +527,7 @@ impl App {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let pid = harbor_platform::tray::owner_pid(icon);
                                 let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
                                 Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
                             }
@@ -540,7 +614,7 @@ impl App {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
-                let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
+                let _ = self.to.light.send(harbor_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
@@ -556,7 +630,7 @@ impl App {
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
-            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+            let _ = self.to.media.send(harbor_platform::media::Cmd::Seek(t.position));
         }
     }
 
@@ -589,11 +663,19 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
+    /// With a dock only the widgets of the menu bar can change places; the rest has its own.
+    fn movable(&self, i: Island) -> bool {
+        if self.st.cfg.bar.dock() {
+            !i.fixed()
+        } else {
+            i != Island::Pill
+        }
+    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && (!self.st.cfg.bar.dock() || !b.0.fixed()) && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
@@ -618,12 +700,31 @@ impl App {
             }
             return;
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+        // One row at a time on the full screen of apps.
+        let notch = if self.panel() == Some(&What::Start) && crate::views::start::full(&self.st) { crate::views::start::LARGE } else { NOTCH };
+        let moved = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            let moved = s.page.scroll(cx, &what, -delta as f32 / 120.0 * notch, delta.abs() < 60)?;
+            if moved {
+                // The highlight would jump from one thing to the next.
+                s.page.hover(cx, None)?;
+            }
+            windows::core::Result::Ok(moved)
         });
+        if matches!(moved, Some(Ok(true))) {
+            self.hover = None;
+            self.hide_tip();
+            self.later(Tick::Rest, 170);
+        }
+    }
+    /// The list has come to rest under the pointer.
+    pub fn rested(&mut self) {
+        let (sx, sy) = self.pointer();
+        let id = util::monitor_at(sx, sy);
+        let Some(n) = self.screens.iter().position(|s| s.m.id == id) else { return };
+        let at = self.screens[n].desktop_point(sx, sy);
         self.hover = None;
-        self.point(n, Some((x, y)));
+        self.point(n, Some(at));
         self.point_clip();
     }
     /// Louder or quieter, and show how much.
@@ -1203,7 +1304,7 @@ impl App {
         let fits = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
-            q.is_empty() || smooth_core::search::score(&q, &app).max(smooth_core::search::score(&q, &w.title)).is_some()
+            q.is_empty() || harbor_core::search::score(&q, &app).max(harbor_core::search::score(&q, &w.title)).is_some()
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
@@ -1236,8 +1337,11 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
+                self.hold_over_bin(n, Some((x, y)));
+                let ours = self.takes_files(n, x, y);
+                self.hold_over_tools(ours);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if on_pill && !ours && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
@@ -1245,15 +1349,68 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.hold_over_bin(n, None);
+                self.hold_over_tools(false);
+                self.after(Tick::Unhover, 350)
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
-        use smooth_core::stash::StashKind;
+    /// Whether files let go there are for us: anywhere on the menu bar, which keeps them, and on the tools.
+    fn takes_files(&self, n: usize, x: f32, y: f32) -> bool {
+        let dock = self.st.cfg.bar.dock();
+        match self.screens[n].hit(&self.st, x, y) {
+            Some((Slot::Pop | Slot::Sheet, _)) => self.panel() == Some(&What::Tools),
+            Some((Slot::Menu, _)) => false,
+            _ => dock && y < crate::views::bar::MENU,
+        }
+    }
+    fn hold_over_tools(&mut self, on: bool) {
+        crate::drop::OVER_BAR.store(on, Relaxed);
+        if std::mem::replace(&mut self.st.dropping, on) != on {
+            self.dirty |= topic::PILL | topic::VIEW;
+        }
+    }
+    /// Whether that is on the Recycle Bin, which then looks as it does under the pointer.
+    fn hold_over_bin(&mut self, n: usize, at: Option<(f32, f32)>) -> bool {
+        let spot = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).and_then(|(s, p)| self.screens[n].spot(s, p?));
+        let over = spot.is_some_and(|(s, _)| matches!(s.act, Act::Trash));
+        crate::drop::OVER_BIN.store(over, Relaxed);
+        if over || std::mem::replace(&mut self.over_bin, over) {
+            self.point(n, at.filter(|_| over));
+        }
+        self.over_bin = over;
+        over
+    }
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>, (x, y): (i32, i32)) {
+        use harbor_core::stash::StashKind;
+        if let Some(n) = self.index(h) {
+            let at = self.screens[n].desktop_point(x, y);
+            let binned = self.hold_over_bin(n, Some(at));
+            self.hold_over_bin(n, None);
+            self.hold_over_tools(false);
+            if !binned && !files.is_empty() && self.takes_files(n, at.0, at.1) {
+                if at.1 < crate::views::bar::MENU && self.st.cfg.bar.dock() {
+                    self.shelve(files);
+                } else {
+                    self.for_wsl(files);
+                }
+                return self.after(Tick::Unhover, 1200);
+            }
+            if binned {
+                if !files.is_empty() {
+                    harbor_platform::trash::throw(files);
+                }
+                return self.after(Tick::Unhover, 350);
+            }
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
+            if self.index(h).is_some_and(|n| self.screens[n].desktop_point(x, y).1 < crate::views::bar::MENU) && self.st.cfg.bar.dock() {
+                self.arrived_on_shelf();
+            }
         }
         self.after(Tick::Unhover, 1200);
     }

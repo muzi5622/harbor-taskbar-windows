@@ -33,6 +33,19 @@ pub fn battery() -> Option<Battery> {
     })
 }
 
+/// Keep the screen on and the computer from falling asleep. It holds for as long as the calling thread lives.
+pub fn keep_awake(on: bool) -> bool {
+    let what = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+    unsafe { SetThreadExecutionState(what) }.0 != 0
+}
+
+/// Some program wants the screen to stay on, as they do while a video plays, but not for music.
+pub fn screen_wanted() -> bool {
+    let mut now = 0u32;
+    let r = unsafe { CallNtPowerInformation(SystemExecutionState, None, 0, Some(&mut now as *mut _ as _), size_of::<u32>() as u32) };
+    r.is_ok() && now & ES_DISPLAY_REQUIRED.0 != 0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Efficiency,
@@ -397,6 +410,10 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_agrees_to_stay_awake() {
+        assert!(keep_awake(true) && keep_awake(false));
+    }
     fn screen(id: isize, name: &str, primary: bool) -> crate::util::Monitor {
         crate::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1200, scale: 1.0, primary }
     }

@@ -183,6 +183,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// A list under the wheel: every step flows into the next, and the last one comes to rest softly.
+    pub fn scroll(&self) -> Option<Spring> {
+        self.spring(13.0, 1.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -200,6 +204,14 @@ impl Motion {
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
         self.spring(24.0, 1.0)
+    }
+    /// A dock sliding in or out as one piece: no swing, a soft start and a softer end.
+    pub fn slide(&self) -> Option<Spring> {
+        self.spring(13.0, 1.0)
+    }
+    /// It fades on the way.
+    pub fn slide_fade(&self) -> Duration {
+        self.time(260.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {

@@ -15,7 +15,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where the bar is. `Dock`: the apps in a dock at the bottom, everything else in a menu bar along the top.
+    Edge { Dock, Bottom, Top }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -105,6 +108,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// The program in front, at the left end of the menu bar, which it also stands for. Only there with a dock.
+    Front,
 }
 
 impl Island {
@@ -125,7 +130,7 @@ impl Island {
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Front)
     }
 }
 
@@ -135,6 +140,7 @@ pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    pub corners: Corners,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -142,6 +148,43 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+}
+
+/// What happens when the pointer is pushed into a corner of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Corner {
+    #[default]
+    Off,
+    Desktop,
+    Start,
+    Lock,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Corners {
+    pub top_left: Corner,
+    pub top_right: Corner,
+    pub bottom_left: Corner,
+    pub bottom_right: Corner,
+}
+impl Default for Corners {
+    fn default() -> Self {
+        Self { top_left: Corner::Off, top_right: Corner::Off, bottom_left: Corner::Off, bottom_right: Corner::Desktop }
+    }
+}
+impl Corners {
+    /// The corner of a screen of this size that a point is in, with `near` pixels to spare.
+    pub fn at(&self, (x, y): (i32, i32), (w, h): (i32, i32), near: i32) -> Corner {
+        let (left, right, top, bottom) = (x < near, x >= w - near, y < near, y >= h - near);
+        match (left, right, top, bottom) {
+            (true, _, true, _) => self.top_left,
+            (_, true, true, _) => self.top_right,
+            (true, _, _, true) => self.bottom_left,
+            (_, true, _, true) => self.bottom_right,
+            _ => Corner::Off,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,6 +217,8 @@ pub struct Look {
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    /// Move even if Windows has its own animations switched off.
+    pub animate: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -191,11 +236,18 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Which defaults the file was written with; 0 for one from before this was kept.
+    #[serde(default = "zero")]
+    pub revision: u32,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// The Recycle Bin at the end of a dock.
+    pub trash: bool,
+    /// With a dock, Start takes the whole screen.
+    pub launchpad: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -208,7 +260,11 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
 }
 
+fn zero() -> u32 {
+    0
+}
 impl Bar {
+    const REVISION: u32 = 1;
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -219,6 +275,30 @@ impl Bar {
                 self.order.insert(at, Island::Tray);
             }
         }
+    }
+}
+
+impl Bar {
+    pub fn dock(&self) -> bool {
+        self.edge == Edge::Dock
+    }
+    /// Is that island at the bottom of the screen?
+    pub fn low(&self, i: Island) -> bool {
+        match self.edge {
+            Edge::Dock => i == Island::Apps,
+            e => e == Edge::Bottom,
+        }
+    }
+    /// Is the part of the bar next to this height, on a screen of height `h`, at the bottom?
+    pub fn low_at(&self, y: f32, h: f32) -> bool {
+        match self.edge {
+            Edge::Dock => y > h / 2.0,
+            e => e == Edge::Bottom,
+        }
+    }
+    /// Panels open beside the bar. Those of a menu bar and a dock always do.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.dock()
     }
 }
 
@@ -316,7 +396,8 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            // This is a version of our own: the published one would take its place.
+            updates: false,
         }
     }
 }
@@ -325,9 +406,10 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
-            tint: 0.62,
-            accent: String::new(),
+            tint: 0.55,
+            accent: "#0a84ff".into(),
             font: String::new(),
+            animate: true,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
@@ -339,15 +421,18 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
-            edge: Edge::Bottom,
+            edge: Edge::Dock,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
-            hide: Hide::Never,
+            hide: Hide::Covered,
+            revision: Bar::REVISION,
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            trash: true,
+            launchpad: true,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -428,6 +513,7 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            corners: section(&t, "corners"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -449,13 +535,21 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        // The menu bar puts the program in front in its place by itself.
+        self.bar.order.retain(|i| *i != Island::Front && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        // The dock used to stay by default, and took a lot of room. Whoever wants that can choose it again.
+        if self.bar.revision < Bar::REVISION {
+            if self.bar.dock() && self.bar.hide == Hide::Never {
+                self.bar.hide = Hide::Covered;
+            }
+            self.bar.revision = Bar::REVISION;
+        }
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { Look::default().tint };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -480,6 +574,26 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn corners_are_only_in_the_corners() {
+        let c = Config::parse("[corners]\ntop_left = \"start\"").corners;
+        let at = |x, y| c.at((x, y), (1920, 1080), 2);
+        assert_eq!((at(0, 0), at(1919, 1079), at(1918, 1078)), (Corner::Start, Corner::Desktop, Corner::Desktop));
+        assert_eq!((at(2, 0), at(960, 1079), at(1919, 500), at(1919, 0), at(0, 1079)), (Corner::Off, Corner::Off, Corner::Off, Corner::Off, Corner::Off));
+    }
+    #[test]
+    fn it_moves_unless_told_otherwise() {
+        assert!(Config::parse("[look]\nspeed = \"normal\"\n[bar]\nwheel = true").look.animate, "also with a file from before there was a choice");
+        assert!(!Config::parse("[look]\nanimate = false").look.animate);
+    }
+    #[test]
+    fn an_older_dock_learns_to_hide_once() {
+        let mut c = Config::parse("[bar]\nedge = \"dock\"\nhide = \"never\"");
+        assert_eq!(c.bar.hide, Hide::Covered);
+        c.bar.hide = Hide::Never;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.hide, Hide::Never, "a choice made since then stays");
+        assert_eq!(Config::parse("[bar]\nedge = \"bottom\"\nhide = \"never\"").bar.hide, Hide::Never);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
@@ -532,7 +646,7 @@ mod tests {
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, Look::default().tint, "Ola", Size::Normal));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
@@ -545,7 +659,7 @@ mod tests {
     }
     #[test]
     fn a_broken_file_is_kept() {
-        let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));
+        let p = std::env::temp_dir().join(format!("harbor-{}.toml", std::process::id()));
         std::fs::write(&p, "[look\ntint = 0.5").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         let copy = p.with_extension("broken.toml");

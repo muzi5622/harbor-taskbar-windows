@@ -2,9 +2,9 @@
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
 use crate::glass::{fade, go, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
-use smooth_motion::Spring;
-use smooth_shapes::color::Color;
-use smooth_shapes::Rect;
+use harbor_motion::Spring;
+use harbor_shapes::color::Color;
+use harbor_shapes::Rect;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -80,6 +80,36 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
     move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
     move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
     move_through(h!("Scale.Y"), &[(0.08, 0.88, &fall), (0.24, 1.07, &rise), (0.60, 1.02, &fall), (0.70, 0.88, &rise), (1.0, 1.0, &rise)])
+}
+/// Up and down once like a ball, without changing its shape.
+pub fn bounce(v: &Visual, up: f32, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let c = v.Compositor()?;
+    let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.65 }, Vector2 { X: 0.5, Y: 1.0 })?;
+    let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.5, Y: 0.0 }, Vector2 { X: 0.8, Y: 0.35 })?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrameWithEasingFunction(0.5, -up, &rise)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &fall)?;
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Offset.Y"), &a)?;
+    // It was pressed a moment ago.
+    crate::glass::zoom(v, None, 1.0, time / 3)
+}
+/// Rock from side to side and come to rest at `rest` degrees.
+pub fn wiggle(v: &Visual, rest: f32, by: f32, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let c = v.Compositor()?;
+    let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.5, Y: 1.0 })?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    for (t, k) in [(0.2, 1.0), (0.45, -0.6), (0.7, 0.28), (1.0, 0.0)] {
+        a.InsertKeyFrameWithEasingFunction(t, rest + by * k, &soft)?;
+    }
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("RotationAngleInDegrees"), &a)
 }
 /// Sink by about `down` pixels and come back up: what it stands for went away.
 pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {

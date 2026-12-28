@@ -1,26 +1,26 @@
-//! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
+//! Draws any view into a file, without touching the screen: `harbor --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
-use smooth_core::date::Date;
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
-use smooth_core::removal::{Entry, Remove};
-use smooth_core::stash::{Picture, Sort, StashKind};
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::tasks::Task;
-use smooth_core::usage::{Plan, Window};
-use smooth_core::{rect, Rect};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use harbor_compose::{Bitmap, Gfx, Painter};
+use harbor_core::agents::{Agent, Phase};
+use harbor_core::color::{rgb, Color, Palette};
+use harbor_core::config::{Agents, Config, Island};
+use harbor_core::date::Date;
+use harbor_core::edit::TextBox;
+use harbor_core::feeds::{Sky, Town, Weather};
+use harbor_core::i18n::tr;
+use harbor_core::ics::Event;
+use harbor_core::release::{Note, Release, Version};
+use harbor_core::removal::{Entry, Remove};
+use harbor_core::stash::{Picture, Sort, StashKind};
+use harbor_core::store::{OwnEvent, Todo};
+use harbor_core::tasks::Task;
+use harbor_core::usage::{Plan, Window};
+use harbor_core::{rect, Rect};
+use harbor_platform as os;
+use harbor_platform::image::Pixels;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,15 +35,15 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_language(args.iter().find(|a| smooth_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
+        harbor_core::i18n::set_language(args.iter().find(|a| harbor_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
         let gfx = Gfx::new()?;
-        gfx.shared.set_locale(smooth_core::i18n::tag());
+        gfx.shared.set_locale(harbor_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && harbor_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -51,9 +51,9 @@ pub fn run(args: &[String]) -> Result<()> {
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
-                st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
+                st.notes[0].face = val("face").map(|f| harbor_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                    let tint = smooth_core::color::accent(&p.rgba());
+                    let tint = harbor_core::color::accent(&p.rgba());
                     st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
                 }
                 st
@@ -88,6 +88,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        // The whole screen, with what is open on it.
+        _ if name.starts_with("desk-") => {
+            let mut all = pick(st, &name[5..])?;
+            all.insert(0, What::Island(Island::Front));
+            return Some(all);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -204,6 +210,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "tools" => {
+            st.tools = Tools {
+                files: vec!["C:\\Users\\Alex\\Downloads\\scan results.txt".into()],
+                line: Some("'/mnt/c/Users/Alex/Downloads/scan results.txt'".into()),
+                result: Some(Ok("{\n  \"alg\": \"HS256\"\n}\n{\n  \"sub\": \"123\"\n}".into())),
+                addresses: vec![("Wi-Fi".into(), "192.168.1.20".into()), ("OpenVPN".into(), "10.10.14.7".into())],
+            };
+            What::Tools
+        }
+        "tools-empty" => What::Tools,
+        "shelf" | "shelf-drop" => {
+            st.shelf = ["notepad.exe", "System32", "win.ini", "explorer.exe", "regedit.exe"].map(|f| format!("C:\\Windows\\{f}")).into();
+            st.shelf.truncate(if name == "shelf" { 3 } else { 5 });
+            st.dropping = name == "shelf-drop";
+            return Some(vec![]);
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -358,7 +380,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -379,7 +401,7 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("Harbor updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
@@ -452,7 +474,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    // With a dock the bar is at both ends of the screen.
+    let whole = st.cfg.bar.dock() && list.first().is_none_or(|w| *w == What::Island(Island::Front));
     let (w, h) = match list.first() {
+        _ if whole => (ctx.w, ctx.h),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -465,19 +490,52 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
-        match list.first() {
+        match list.first().filter(|_| !whole) {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
-                for (i, r) in all {
+                let covered = list.contains(&What::Start) && views::start::full(st);
+                for (i, r) in all.iter().filter(|_| !covered) {
                     let r = r.offset(0.0, h - ctx.h);
-                    let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    let what = What::Island(*i);
+                    match i {
+                        Island::Front => p.fill(r, 0.0, st.pal.tint.0),
+                        Island::Pill if whole => {
+                            p.fill(r, r.h / 2.0, st.pal.tint.0);
+                            p.stroke(r, r.h / 2.0, 1.0, st.pal.rim);
+                        }
+                        Island::Apps => glass(p, st, r, views::radius(st, &what, r.h)),
+                        _ if whole => {}
+                        _ => glass(p, st, r, views::radius(st, &what, r.h)),
+                    }
                     view(p, st, ctx, &what, r);
+                }
+                for x in list.iter().skip(1) {
+                    let owner = match x {
+                        What::Start | What::Windows(_) => Island::Apps,
+                        What::Quick(_) | What::Weather => Island::Status,
+                        What::Widget(i) => *i,
+                        What::Tools => Island::Front,
+                        _ => Island::Pill,
+                    };
+                    let mut from = all.iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
+                    if owner == Island::Front {
+                        from.w = 160.0;
+                    }
+                    let s = views::size(st, sh, ctx, x);
+                    let r = if crate::overlay::in_the_middle(x) {
+                        layout::middle(ctx, s)
+                    } else if *x == What::Start && views::start::full(st) {
+                        rect(0.0, 0.0, s.0, s.1)
+                    } else {
+                        layout::popover(st, ctx, from, s)
+                    };
+                    glass(p, st, r, views::radius(st, x, r.h));
+                    view(p, st, ctx, x, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -512,7 +570,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
             }
             None => {
-                st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
+                st.accent = harbor_core::color::accent(&p.rgba()).unwrap_or(st.accent);
                 p.blur(9);
             }
         }
@@ -566,7 +624,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
-    let tint = smooth_core::color::accent(&cover.rgba());
+    let tint = harbor_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
@@ -607,6 +665,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
     st.wifi_ask = Some("Library".into());
+    (st.trash, st.awake) = (3, true);
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);

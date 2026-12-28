@@ -1,9 +1,9 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
-use smooth_core::{rect, Rect};
+use harbor_compose::{Align, Bitmap, Painter, TextStyle};
+use harbor_core::color::{Color, Palette};
+use harbor_core::{rect, Rect};
 use std::rc::Rc;
 
 pub mod g {
@@ -86,6 +86,7 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
+    pub const CUP: char = '\u{EC32}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -139,6 +140,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    Glyph(char, Color),
     /// The mark of Start.
     Mark,
 }
@@ -148,6 +150,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Glyph(a, x), Drawn::Glyph(b, y)) => a == b && x == y,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
@@ -242,6 +245,19 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
+        self.spot(r, label, r.h / 2.0, act)
+    }
+    /// The red light that closes a window.
+    pub fn close_light(&mut self, r: Rect, label: &str, act: Act) -> &mut Spot {
+        let red = harbor_core::color::rgb(0xff5f57);
+        self.p.circle(r.cx(), r.cy(), 6.0, red);
+        self.p.icon(g::CLOSE, r, 6.5, red.mix(Color::BLACK, 0.6));
+        self.spot(r, label, r.h / 2.0, act)
+    }
+    /// The same with a cross that can be seen from afar, for the corner of a picture.
+    pub fn close_corner(&mut self, r: Rect, label: &str, act: Act) -> &mut Spot {
+        self.p.circle(r.cx(), r.cy(), r.h / 2.0 - 1.0, harbor_core::color::rgb(0xff453a));
+        self.p.icon(g::CLOSE, r, 9.0, Color::WHITE);
         self.spot(r, label, r.h / 2.0, act)
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
@@ -373,7 +389,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
-    pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
+    pub fn sender(&self, n: &harbor_platform::notify::Note, r: Rect) {
         let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };
         match n.face.as_ref().filter(|_| self.p.sees(r)).and_then(|f| Some((self.st.icon(&format!("{}{}", crate::icons::FACE, f.path))?, f.round))) {
             Some((b, round)) => {
@@ -405,15 +421,34 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
-            }
-        }
+        Drawn::Glyph(ch, col) => p.icon(*ch, r, r.h * 0.5, *col),
+        Drawn::Mark => logo(p, r),
     }
+}
+
+/// An anchor, as large as `r`.
+pub fn anchor(p: &Painter, r: Rect, col: Color) {
+    let s = r.w.min(r.h);
+    let (x, y) = (r.cx() - s / 2.0, r.cy() - s / 2.0);
+    let at = |a: f32, b: f32| (x + a * s, y + b * s);
+    let w = 0.082 * s;
+    let line = |a: (f32, f32), b: (f32, f32)| p.line(at(a.0, a.1), at(b.0, b.1), w, col);
+    let (cx, top) = at(0.5, 0.19);
+    p.arc(cx, top, 0.092 * s, w, 0.0, 1.0, col);
+    line((0.5, 0.3), (0.5, 0.86));
+    line((0.345, 0.42), (0.655, 0.42));
+    let (_, mid) = at(0.5, 0.5);
+    p.arc(cx, mid, 0.36 * s, w, 0.289, 0.711, col);
+    for e in [-1.0, 1.0] {
+        p.polygon(&[at(0.5 + e * 0.385, 0.475), at(0.5 + e * 0.455, 0.655), at(0.5 + e * 0.255, 0.625)], 0.018 * s, col);
+    }
+}
+/// The mark of the app: an anchor on a tile of deep water. `res/harbor.ico` shows the same.
+pub fn logo(p: &Painter, r: Rect) {
+    let s = r.w.min(r.h) * 0.94;
+    let t = r.center(s, s);
+    p.fill_gradient(t, s * 0.235, &[(0.0, harbor_core::color::rgb(0x4cc3ff)), (1.0, harbor_core::color::rgb(0x0a4fe0))], false);
+    anchor(p, t.center(s * 0.8, s * 0.8), Color::WHITE);
 }
 
 /// `1,5 GB` style, short.
@@ -426,5 +461,5 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+    format!("{} {}", if harbor_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, harbor_core::i18n::tr(u))
 }

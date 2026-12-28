@@ -5,13 +5,14 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::removal::Remove;
-use smooth_core::stash::StashKind;
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use harbor_core::edit::TextBox;
+use harbor_core::i18n::tr;
+use harbor_core::removal::Remove;
+use harbor_core::stash::StashKind;
+use harbor_core::store::{OwnEvent, Todo};
+use harbor_core::tools::Tool;
+use harbor_core::{quickadd, Rect};
+use harbor_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -56,7 +57,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floats() && panel_owner(&w).is_some() || matches!(w, What::Widget(harbor_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -129,6 +130,56 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Trash => {
+                self.expect();
+                self.close(false);
+                util::thread("trash", || {
+                    harbor_platform::trash::open();
+                });
+            }
+            Act::Tool(t) => self.convert(t),
+            Act::HashFile(f) => self.hash(f),
+            Act::Unshelve(i) => {
+                match i {
+                    Some(i) if i < self.st.shelf.len() => drop(self.st.shelf.remove(i)),
+                    Some(_) => {}
+                    None => self.st.shelf.clear(),
+                }
+                self.hide_tip();
+                self.dirty |= topic::PILL;
+            }
+            Act::ShelfPath(i) => {
+                let files = match i {
+                    Some(i) => self.st.shelf.get(i).cloned().into_iter().collect(),
+                    None => self.st.shelf.clone(),
+                };
+                self.for_wsl(files);
+                self.arrived_on_shelf();
+            }
+            Act::Wsl(f) => {
+                self.close(false);
+                let p = std::path::Path::new(&f);
+                let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
+                // A backslash at the end would take the quote with it.
+                let dir = dir.to_string_lossy().replace('\\', "/");
+                if !self.run.hands_off && !util::run("wsl.exe", &format!("--cd \"{dir}\""), false) {
+                    self.say(tr("Open in WSL"), tr("That did not work"));
+                }
+            }
+            Act::EmptyTrash => {
+                self.expect();
+                self.close(false);
+                std::thread::spawn(harbor_platform::trash::empty);
+            }
+            Act::Awake => {
+                let on = !self.st.awake;
+                if harbor_platform::power::keep_awake(on) {
+                    self.st.awake = on;
+                } else {
+                    self.say(tr("Keep awake"), tr("That did not work"));
+                }
+                self.dirty |= topic::POWER | topic::VIEW;
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -207,7 +258,7 @@ impl App {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                if let Some(link) = harbor_platform::agents::root().and_then(|r| harbor_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
@@ -460,7 +511,7 @@ impl App {
     fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
-        let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
+        let Some(w) = harbor_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
         self.close(false);
@@ -512,6 +563,68 @@ impl App {
             return true;
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
+    }
+    /// One of the tools, on what was copied last.
+    fn convert(&mut self, t: Tool) {
+        let clip = if self.run.hands_off { None } else { clipboard::read(self.link_host()) };
+        let text = match clip {
+            Some(clipboard::Clip::Text(s)) => s,
+            Some(clipboard::Clip::Files(f)) if t == Tool::Sha256 => return self.hash(f[0].clone()),
+            Some(clipboard::Clip::Files(f)) => f.join("\n"),
+            _ => return self.converted(Err(tr("Copy some text first").into())),
+        };
+        let out = if t == Tool::Sha256 { Some(util::sha256(text.as_bytes())) } else { t.apply(&text) };
+        self.converted(out.ok_or_else(|| tr("That cannot be converted").into()));
+    }
+    fn hash(&mut self, file: String) {
+        let link = self.link.clone();
+        util::thread("hash", move || {
+            link.send(crate::jobs::Msg::Hashed(harbor_platform::tools::hash_file(&file).map_err(|e| e.to_string())));
+        });
+    }
+    /// Show what came out, and copy it.
+    pub fn converted(&mut self, r: Result<String, String>) {
+        let r = r.and_then(|s| if self.copy(&s) { Ok(s) } else { Err(String::new()) });
+        if self.panel() == Some(&What::Tools) {
+            let said = match &r {
+                Ok(s) => format!("{} {s}", tr("Copied")),
+                Err(e) => format!("{} {e}", tr("That did not work")),
+            };
+            crate::uia::announce(self, &said);
+            self.st.tools.result = Some(r);
+            self.dirty |= topic::VIEW;
+        } else {
+            match r {
+                Ok(s) => self.say(tr("Copied"), &s),
+                Err(e) => self.say(tr("That did not work"), &e),
+            }
+        }
+    }
+    /// Copy what these files are called in WSL, to be pasted there.
+    pub fn for_wsl(&mut self, files: Vec<String>) {
+        match harbor_core::tools::wsl_line(&files) {
+            Some(line) if self.copy(&line) => {
+                self.keep(StashKind::Text(line.clone()));
+                crate::uia::announce(self, &format!("{} {line}", tr("Path for WSL copied")));
+                (self.st.tools.files, self.st.tools.line) = (files, Some(line));
+            }
+            Some(_) => self.say(tr("That did not work"), ""),
+            None => self.say(tr("That did not work"), tr("There is no path for this in WSL")),
+        }
+        self.dirty |= topic::VIEW;
+    }
+    /// Files were let go on the menu bar, where they wait to be dragged on.
+    pub fn shelve(&mut self, files: Vec<String>) {
+        for f in files {
+            if !self.st.shelf.contains(&f) {
+                self.st.shelf.push(f);
+            }
+        }
+        self.arrived_on_shelf();
+    }
+    pub fn arrived_on_shelf(&mut self) {
+        self.st.shelved = Some(Instant::now() + Duration::from_millis(1500));
+        self.dirty |= topic::PILL;
     }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
@@ -627,7 +740,7 @@ impl App {
     }
 
     /// The colour under the pointer, and the click that takes it.
-    pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
+    pub fn picked(&mut self, p: Option<(harbor_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
         let Some((c, x, y, taken)) = p else { return };

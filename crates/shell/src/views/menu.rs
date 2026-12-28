@@ -2,11 +2,11 @@
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_core::i18n::tr;
-use smooth_core::rect;
-use smooth_core::removal::{self, Remove};
-use smooth_core::stash::StashKind;
+use harbor_compose::painter::Shared;
+use harbor_core::i18n::tr;
+use harbor_core::rect;
+use harbor_core::removal::{self, Remove};
+use harbor_core::stash::StashKind;
 
 struct Item {
     glyph: char,
@@ -60,7 +60,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(None);
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                if !id.eq_ignore_ascii_case(harbor_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
                 }
             }
@@ -89,7 +89,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Harbor"), Act::Open(What::Update)), None];
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
@@ -106,14 +106,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {
                 let chosen = code.to_string();
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.general.language = chosen.clone()));
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut harbor_core::config::Config| c.general.language = chosen.clone()));
                 i(if now == code { g::CHECK } else { NONE }, label, act)
             };
-            let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
-            v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            let mut v = vec![line(harbor_core::i18n::AUTO, tr("Auto"))];
+            v.extend(harbor_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            v
+        }
+        Menu::Trash => {
+            let mut v = vec![i(g::FOLDER, tr("Open"), Act::Trash)];
+            if st.trash > 0 {
+                v.extend([None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyTrash)]);
+            }
             v
         }
         Menu::Power => vec![
+            i(if st.awake { g::CHECK } else { g::CUP }, tr("Keep awake"), Act::Awake),
+            None,
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
             i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),

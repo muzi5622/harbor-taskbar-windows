@@ -1,12 +1,15 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
+use harbor_core::i18n::tr;
+use harbor_core::{rect, Rect};
+use harbor_platform::apps::App;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
+/// The same on a full screen.
+pub const LARGE: f32 = 136.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -20,19 +23,56 @@ pub fn pinned(st: &State) -> Vec<String> {
         None => st.pins().to_vec(),
     }
 }
-/// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
+/// Start takes the whole screen, as it does next to a dock.
+pub fn full(st: &State) -> bool {
+    st.cfg.bar.dock() && st.cfg.bar.launchpad
+}
+/// How many apps are next to each other, and the room each has.
+fn grid(st: &State, w: f32) -> (usize, f32) {
+    if full(st) {
+        (((w - 80.0) / LARGE).floor().clamp(3.0, 9.0) as usize, LARGE)
     } else {
-        &[]
+        (COLS, TILE)
     }
+}
+/// How high the list is.
+fn list(st: &State, (cols, tile): (usize, f32)) -> f32 {
+    30.0 + pinned(st).len().div_ceil(cols).max(1) as f32 * tile
+        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
+        + [listed(st), guests(st)].iter().filter(|v| !v.is_empty()).map(|v| 34.0 + v.len().div_ceil(cols) as f32 * tile).sum::<f32>()
+}
+/// The apps listed below the pins.
+fn listed(st: &State) -> Vec<&App> {
+    if !st.cfg.search.all_apps && !full(st) {
+        return vec![];
+    }
+    // What is pinned is right above.
+    let pins = pinned(st);
+    st.apps.iter().filter(|a| linux(a).is_none() && !pins.contains(&a.id)).collect()
+}
+/// The programs inside of WSL, which have a place of their own at the end.
+fn guests(st: &State) -> Vec<&App> {
+    if !st.cfg.search.all_apps && !full(st) {
+        return vec![];
+    }
+    let pins = pinned(st);
+    st.apps.iter().filter(|a| linux(a).is_some() && !pins.contains(&a.id)).collect()
+}
+/// Which Linux a program is from: WSL puts that behind its name.
+fn linux(a: &App) -> Option<&str> {
+    if !a.target.to_lowercase().ends_with("\\wslg.exe") {
+        return None;
+    }
+    Some(a.name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).map_or("Linux", |n| n.1))
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if full(st) {
+        return (ctx.w, ctx.h);
+    }
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
@@ -47,8 +87,30 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
+/// The whole screen: a field, all apps in a wide grid, and the same line of buttons at the end.
+fn draw_full(ui: &mut Ui) {
+    let st = ui.st;
+    let mut a = ui.p.area();
+    a.cut_top(super::bar::MENU + 34.0);
+    let top = a.cut_top(48.0);
+    ui.field(top.center(440.0f32.min(a.w - 48.0), 48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    a.cut_top(26.0);
+    if searching(st) {
+        let r = rect(a.x, a.y, a.w, a.h.min(560.0) - 24.0).center(840.0f32.min(a.w - 48.0), a.h.min(560.0) - 24.0);
+        return results(ui, r);
+    }
+    a.cut_bottom(26.0);
+    let foot = a.cut_bottom(40.0);
+    a.cut_bottom(14.0);
+    let (cols, tile) = grid(st, a.w);
+    ui.out.body = Some((a.center(cols as f32 * tile, a.h), list(st, (cols, tile))));
+    footer(ui, foot.center(640.0f32.min(foot.w - 48.0), 40.0));
+}
 pub fn draw(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
+    if full(ui.st) {
+        return draw_full(ui);
+    }
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
     let top = a.cut_top(48.0);
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
@@ -56,14 +118,14 @@ pub fn draw(ui: &mut Ui) {
     if searching(st) {
         return results(ui, a);
     }
-    let mut foot = a.cut_bottom(40.0);
+    let foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
-        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
-    ui.out.body = Some((a, list));
-
+    ui.out.body = Some((a, list(st, (COLS, TILE))));
+    footer(ui, foot);
+}
+/// Who is here, and what concerns the whole computer.
+fn footer(ui: &mut Ui, mut foot: Rect) {
+    let (st, c) = (ui.st, ui.c);
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     ui.p.fill(pic, 15.0, c.accent);
@@ -83,7 +145,7 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 fn recent(st: &State) -> usize {
-    if st.cfg.search.recent {
+    if st.cfg.search.recent && !full(st) {
         st.recent.len().min(6)
     } else {
         0
@@ -95,20 +157,24 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let q = r.inset(4.0, 3.0);
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    let (icon, top, size) = if full(ui.st) { (64.0, 18.0, 13.0) } else { (40.0, 12.0, 12.0) };
+    ui.picture(&IconRef::App(key.into()), rect(q.cx() - icon / 2.0, q.y + top, icon, icon));
+    // Under the name of their Linux it need not be said again.
+    let short = ui.st.app(id).filter(|a| linux(a).is_some()).and_then(|_| name.rsplit_once(" (")).map_or(name.as_str(), |n| n.0);
+    ui.center(short, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), size, 400, ui.c.text);
 }
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    let (cols, high) = if full(st) { ((a.w / LARGE).round().max(1.0) as usize, LARGE) } else { (COLS, TILE) };
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+        ui.text(tr("Right-click an app to pin it here"), a.cut_top(high).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+    for row in pins.chunks(cols) {
+        for (id, r) in row.iter().zip(a.cut_top(high).columns(cols, 0.0)) {
             tile(ui, r, id);
         }
     }
@@ -126,12 +192,17 @@ pub fn body(ui: &mut Ui) {
         }
     }
     // The list takes a moment after the start.
-    if !listed(st).is_empty() {
-        ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+    let guests = guests(st);
+    let from = guests.first().and_then(|a| linux(a)).unwrap_or_default();
+    let from = if guests.iter().all(|a| linux(a) == Some(from)) { from } else { "Linux" };
+    for (title, list) in [(tr("All apps"), listed(st)), (from, guests)] {
+        if !list.is_empty() {
+            ui.text(title, a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
+        }
+        for row in list.chunks(cols) {
+            for (app, r) in row.iter().zip(a.cut_top(high).columns(cols, 0.0)) {
+                tile(ui, r, &app.id);
+            }
         }
     }
 }
@@ -207,5 +278,23 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_app_is_there_once() {
+        let look = harbor_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let app = |id: &str, name: &str, target: &str| App { id: id.into(), name: name.into(), target: target.into(), ..Default::default() };
+        let wslg = r"C:\Program Files\WSL\wslg.exe";
+        st.cfg.bar.edge = harbor_core::config::Edge::Dock;
+        st.cfg.bar.start_pins = Some(vec!["chrome".into(), "term".into()]);
+        st.apps = vec![app("chrome", "Chrome", "c.exe"), app("mail", "Mail (new)", "m.exe"), app("gimp", "GIMP (kali-linux)", wslg), app("term", "QTerminal (kali-linux)", wslg)];
+        let ids = |v: Vec<&App>| v.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!((ids(listed(&st)), ids(guests(&st))), (vec!["mail".to_string()], vec!["gimp".to_string()]));
+        assert_eq!((linux(&st.apps[1]), linux(&st.apps[2])), (None, Some("kali-linux")));
     }
 }

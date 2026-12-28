@@ -1,5 +1,5 @@
-//! Print what the modules see. `cargo run -p smooth-platform --example probe -- wins apps`
-use smooth_platform::*;
+//! Print what the modules see. `cargo run -p harbor-platform --example probe -- wins apps`
+use harbor_platform::*;
 use std::time::Instant;
 fn show<T: std::fmt::Debug>(what: &'static str) -> Post<T> {
     std::sync::Arc::new(move |v| println!("{what}: {v:?}"))
@@ -134,7 +134,7 @@ fn main() {
                     println!("{f}");
                 }
                 let mut x = wallpaper::pixels(&p, 320, 180);
-                println!("accent {:?}", smooth_core::color::accent(&x.rgba()).map(|c| c.hex()));
+                println!("accent {:?}", harbor_core::color::accent(&x.rgba()).map(|c| c.hex()));
                 x.blur(8);
                 println!("{} choices", wallpaper::choices(60).len());
             }

@@ -10,14 +10,14 @@ use crate::take::{self, Load};
 use crate::ui::Ui;
 use crate::views::{clips, topic};
 use crate::win;
-use smooth_compose::Bitmap;
-use smooth_core::config::Island;
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
-use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use harbor_compose::Bitmap;
+use harbor_core::config::Island;
+use harbor_core::edit::TextBox;
+use harbor_core::i18n::tr;
+use harbor_core::rect;
+use harbor_core::stash::{is_shot, Picture, Sort, StashKind};
+use harbor_platform::image::Pixels;
+use harbor_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -132,6 +132,14 @@ impl App {
         if !open && n > 0 || n > LARGE {
             icons.retain(|k, _| !k.starts_with(BIG) || shot.as_ref() == Some(k));
         }
+    }
+
+    /// Nothing has been open for a while: only the icons of the bar are still needed. The others come back when asked for.
+    pub fn forget_icons(&mut self) {
+        let st = &self.st;
+        st.ahead.borrow_mut().clear();
+        let used: std::collections::HashSet<&str> = st.tasks.iter().flat_map(|t| [Some(t.id.as_str()), st.cfg.bar.icons.get(&t.id).map(|s| s.as_str())]).flatten().collect();
+        st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:") || k.starts_with(crate::icons::TRASH) || k.starts_with(BIG) || used.contains(k.as_str()) || st.shelf.contains(k));
     }
 
     // The list.
@@ -384,7 +392,14 @@ impl App {
     // Dragging it into another program.
 
     pub fn take_out(&mut self, id: u64, scale: f32) {
-        let Some(item) = self.st.stash.get(id).cloned() else { return };
+        let shelved = if id == ALL_SHELVED { Some(self.st.shelf.clone()) } else { id.checked_sub(SHELF).and_then(|i| self.st.shelf.get(i as usize)).map(|f| vec![f.clone()]) };
+        let item = match shelved {
+            Some(files) => harbor_core::stash::StashItem { id, at: 0, pinned: false, kind: StashKind::Files(files), picture: None },
+            None => {
+                let Some(item) = self.st.stash.get(id).cloned() else { return };
+                item
+            }
+        };
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),
@@ -411,7 +426,7 @@ impl App {
                 None => {
                     let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
                     let c = ui.c;
-                    ui.p.fill(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
+                    ui.p.fill(a, 13.0, if c.dark { harbor_core::color::rgb(0x26262b) } else { harbor_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);
                     clips::tile(&ui, &item, r.cut_left(30.0), 9.0);
                     r.cut_left(9.0);
@@ -474,6 +489,15 @@ impl App {
     pub fn taken(&mut self, yes: bool) {
         let Some(t) = self.taking.take() else { return };
         self.cancel(Tick::Level);
+        if yes && t.id >= SHELF {
+            // It has arrived where it was going.
+            match (t.id - SHELF) as usize {
+                _ if t.id == ALL_SHELVED => self.st.shelf.clear(),
+                i if i < self.st.shelf.len() => drop(self.st.shelf.remove(i)),
+                _ => {}
+            }
+            self.dirty |= topic::PILL;
+        }
         let shot = self.st.shot.filter(|s| s.id == t.id);
         // A screenshot nobody wanted returns to the pill.
         let back = t.face.filter(|_| shot.is_some() && !yes && !self.motion.flight().is_zero());

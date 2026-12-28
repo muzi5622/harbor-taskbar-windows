@@ -1,7 +1,22 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use Harbor: what they will notice, in plain words. Up to 0.6.0 this is the history of
+[Smooth](https://github.com/fursonek/smooth), which Harbor is based on.
+
+## 0.7.0
+
+Harbor, based on Smooth 0.6.0.
+
+- A Dock at the bottom and a menu bar at the top, with previews, a close button on each, and light at the edge of the screen.
+- Start on the whole screen, a Recycle Bin that files can be dropped on, hot corners, and Keep awake.
+- Files and pictures dropped on the menu bar wait there to be dragged on.
+- Tools next to the anchor converts what you copied, and files to their path for WSL.
+- A calmer menu bar: everything that is measured looks the same.
+- Start shows every app once, with those of WSL at the end. Screen time counts videos too.
+- Animations also run when they are switched off in Windows, unless you choose otherwise.
+- Less memory at rest and after using Start.
+- A new name and logo. New versions come from the page of Harbor, if you switch the check for them on.
 
 ## 0.6.0
 

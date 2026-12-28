@@ -15,6 +15,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "harbor-compose"
+version = "0.7.0"
+dependencies = [
+ "harbor-motion",
+ "harbor-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+]
+
+[[package]]
+name = "harbor-core"
+version = "0.7.0"
+dependencies = [
+ "harbor-shapes",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "harbor-motion"
+version = "0.7.0"
+
+[[package]]
+name = "harbor-platform"
+version = "0.7.0"
+dependencies = [
+ "harbor-core",
+ "windows",
+ "windows-collections",
+ "windows-core",
+]
+
+[[package]]
+name = "harbor-shapes"
+version = "0.7.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "harbor-shell"
+version = "0.7.0"
+dependencies = [
+ "harbor-compose",
+ "harbor-core",
+ "harbor-motion",
+ "harbor-platform",
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -112,63 +169,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "smooth-compose"
-version = "0.6.0"
-dependencies = [
- "smooth-motion",
- "smooth-shapes",
- "windows",
- "windows-core",
- "windows-numerics",
-]
-
-[[package]]
-name = "smooth-core"
-version = "0.6.0"
-dependencies = [
- "serde",
- "serde_json",
- "smooth-shapes",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "smooth-motion"
-version = "0.6.0"
-
-[[package]]
-name = "smooth-platform"
-version = "0.6.0"
-dependencies = [
- "smooth-core",
- "windows",
- "windows-collections",
- "windows-core",
-]
-
-[[package]]
-name = "smooth-shapes"
-version = "0.6.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "smooth-shell"
-version = "0.6.0"
-dependencies = [
- "serde_json",
- "smooth-compose",
- "smooth-core",
- "smooth-motion",
- "smooth-platform",
- "windows",
- "windows-core",
- "windows-numerics",
- "winresource",
 ]
 
 [[package]]

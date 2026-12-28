@@ -1,19 +1,19 @@
 //! Everything the interface can show, and everything it can ask for.
-use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
-use smooth_core::date::{minutes, Date};
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
-use smooth_core::ics::Event;
-use smooth_core::release::{Release, Version};
-use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::Task;
-use smooth_core::usage::Plan;
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use harbor_compose::Bitmap;
+use harbor_core::agents::{Agent, Phase};
+use harbor_core::color::{Color, Palette};
+use harbor_core::config::{Agents, AppsOn, Config, Island};
+use harbor_core::date::{minutes, Date};
+use harbor_core::edit::TextBox;
+use harbor_core::feeds::{Town, Weather};
+use harbor_core::ics::Event;
+use harbor_core::release::{Release, Version};
+use harbor_core::stash::{Sort, Stash};
+use harbor_core::store::{OwnEvent, ScreenTime, Todo};
+use harbor_core::tasks::Task;
+use harbor_core::usage::Plan;
+use harbor_platform as os;
+use harbor_platform::image::Pixels;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -37,6 +37,8 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// Paths for WSL, conversions and addresses.
+    Tools,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -45,6 +47,21 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+}
+
+/// `Spot::take` for a file on the menu bar: this and its place there, or `ALL_SHELVED`.
+pub const SHELF: u64 = 1 << 62;
+pub const ALL_SHELVED: u64 = SHELF + (1 << 32);
+
+/// What the panel with the tools shows.
+#[derive(Clone, Debug, Default)]
+pub struct Tools {
+    /// What was dropped last, and what that is called in WSL.
+    pub files: Vec<String>,
+    pub line: Option<String>,
+    /// What came out of the last conversion, or why nothing did.
+    pub result: Option<Result<String, String>>,
+    pub addresses: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +83,7 @@ pub enum Menu {
     File(String),
     Bar,
     Power,
+    Trash,
     /// The languages to choose from.
     Language,
     Stash(u64),
@@ -172,6 +190,19 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    Trash,
+    EmptyTrash,
+    /// Do that with what was copied, and copy what comes out.
+    Tool(harbor_core::tools::Tool),
+    HashFile(String),
+    /// Take this file off the menu bar, or all of them.
+    Unshelve(Option<usize>),
+    /// Copy their path for WSL.
+    ShelfPath(Option<usize>),
+    /// A shell of WSL in the folder of this file.
+    Wsl(String),
+    /// Keep the computer from falling asleep, or no longer.
+    Awake,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -366,9 +397,11 @@ pub struct State {
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
-    pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub shortcuts: Vec<harbor_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// Icons on their way that nothing on screen is waiting for yet.
+    pub ahead: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
@@ -377,6 +410,17 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    /// How many things are in the Recycle Bin.
+    pub trash: u64,
+    /// Until it is switched off, or Harbor ends.
+    pub awake: bool,
+    pub tools: Tools,
+    /// Files that wait on the menu bar to be dragged on from there.
+    pub shelf: Vec<String>,
+    /// Until when it shows that something has just arrived there.
+    pub shelved: Option<Instant>,
+    /// Something is dragged over the menu bar.
+    pub dropping: bool,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -438,7 +482,7 @@ pub struct State {
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
-        let accent = smooth_core::color::rgb(0x7aa2f7);
+        let accent = harbor_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
@@ -460,9 +504,16 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            ahead: Default::default(),
             track: None,
             players: vec![],
             cover: None,
+            trash: 0,
+            awake: false,
+            tools: Default::default(),
+            shelf: vec![],
+            shelved: None,
+            dropping: false,
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -520,7 +571,7 @@ impl State {
         Date::of(self.now)
     }
     pub fn h24(&self) -> bool {
-        use smooth_core::config::Clock;
+        use harbor_core::config::Clock;
         match self.cfg.general.clock {
             Clock::Auto => self.look.h24,
             Clock::H24 => true,
@@ -528,7 +579,7 @@ impl State {
         }
     }
     pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
+        harbor_core::date::clock(minutes, self.h24())
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -543,7 +594,12 @@ impl State {
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
         let icons = self.icons.borrow();
         match icons.get(key) {
-            Some(i) => i.clone(),
+            Some(i) => {
+                if i.is_none() {
+                    self.ahead.borrow_mut().remove(key);
+                }
+                i.clone()
+            }
             None => {
                 self.wanted.borrow_mut().insert(key.to_string());
                 None
@@ -579,7 +635,7 @@ impl State {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        harbor_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {

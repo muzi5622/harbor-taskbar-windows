@@ -2,20 +2,25 @@
 use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
-use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
-use smooth_core::{rect, Rect};
+use harbor_compose::painter::Shared;
+use harbor_core::config::{Edge, Hide, Island};
+use harbor_core::layout::{fit_apps, grow, row, Item, Placed};
+use harbor_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
-/// The strip kept free for the bar.
-pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+/// Between a dock and the edge of the screen.
+const DOCK_GAP: f32 = 6.0;
+/// The strip kept free for a bar in one row.
+const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    if st.cfg.bar.dock() {
+        return mac(st, sh, ctx);
+    }
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
@@ -76,29 +81,108 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// A menu bar along the top, with the pill in its middle, and the apps in a dock at the bottom.
+fn mac(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
+    let slot = bar::slot(st);
+    ctx.apps = fit_apps(st.tasks_on(ctx.monitor).len(), slot, 10.0 + slot + bar::RULE + bar::trash(st), ctx.w - MARGIN * 2.0);
+    let width = |i| bar::size(st, sh, *ctx, i).0;
+    let (dock, high) = (width(Island::Apps), bar::height(st, Island::Apps));
+    let w = width(Island::Pill);
+    let pill = rect(((ctx.w - w) / 2.0).round(), 2.0, w, bar::pill_height(st));
+    // First, so that it lies under what is on it.
+    let mut out = vec![(Island::Front, rect(0.0, 0.0, ctx.w, bar::MENU))];
+    // From the right end: the clock, then the others, as far as there is room.
+    let mut x = ctx.w - 4.0;
+    let rest = st.cfg.bar.order.iter().rev().copied().filter(|i| !i.fixed());
+    for i in [Island::Status].into_iter().chain(rest) {
+        let w = width(i);
+        if w <= 0.0 {
+            continue;
+        }
+        if x - w < pill.right() + GAP && i != Island::Status {
+            break;
+        }
+        x -= w;
+        out.push((i, rect(x.floor(), 0.0, w, bar::MENU)));
+    }
+    out.push((Island::Pill, pill));
+    out.push((Island::Apps, rect(((ctx.w - dock) / 2.0).round(), ctx.h - DOCK_GAP - high, dock, high)));
+    out
+}
+
+/// How far the bar reaches into the screen from that edge.
+pub fn reach(st: &State, low: bool) -> f32 {
+    match (st.cfg.bar.dock(), low) {
+        (true, true) => DOCK_GAP + bar::height(st, Island::Apps),
+        (true, false) => bar::MENU,
+        _ => MARGIN + bar::PILL_H,
+    }
+}
+/// The strip kept free for it there.
+pub fn strip(st: &State, low: bool) -> f32 {
+    match (st.cfg.bar.dock(), low) {
+        (true, true) => reach(st, low) + 4.0,
+        (true, false) => bar::MENU,
+        _ => STRIP,
+    }
+}
+/// The edges the bar is at; `true` is the bottom.
+pub fn edges(st: &State) -> &'static [bool] {
+    match st.cfg.bar.edge {
+        Edge::Dock => &[true, false],
+        Edge::Bottom => &[true],
+        Edge::Top => &[false],
+    }
+}
+
+/// The edges where room is kept for it. A dock that hides needs none, the menu bar stays.
+pub fn kept(st: &State) -> &'static [bool] {
+    match (st.cfg.bar.hide == Hide::Never, st.cfg.bar.dock()) {
+        (true, _) => edges(st),
+        (false, true) => &[false],
+        (false, false) => &[],
+    }
+}
+
+/// The highest place for a panel: below a menu bar, if there is one.
+fn ceiling(st: &State) -> f32 {
+    if st.cfg.bar.dock() {
+        bar::MENU + 4.0
+    } else {
+        MARGIN
+    }
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let low = st.cfg.bar.low_at(from.cy(), ctx.h);
+    let inset = match (st.cfg.bar.dock(), low) {
+        (true, false) => bar::MENU.max(2.0 + bar::pill_height(st)) + 8.0,
+        (true, true) => reach(st, low) + crate::surface::above_dock(st) + 10.0,
+        _ => MARGIN + bar::pill_height(st) + if st.cfg.bar.magnify { 16.0 } else { 10.0 },
+    };
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
-    let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
+    let h = size.1.min((ctx.h - inset - if low { ceiling(st) } else { MARGIN }).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let y = if low { ctx.h - inset - h } else { inset };
     rect(x, y, w, h)
 }
 
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
-    rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+    let low = st.cfg.bar.low_at(from.cy(), ctx.h);
+    let edge = reach(st, low);
+    let y = if low { from.y.min(ctx.h - edge + 3.0) - gap - s.1 } else { from.bottom().max(edge - 3.0) + gap };
+    let top = ceiling(st);
+    rect(x, y.clamp(top, (ctx.h - s.1 - MARGIN).max(top)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let low = st.cfg.bar.low_at(y, ctx.h);
+    let strip = strip(st, low);
+    if if low { y > ctx.h - strip } else { y < strip } {
+        return above(st, ctx, rect(x, if low { ctx.h - strip } else { strip }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -110,13 +194,59 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_compose::Gfx;
+    use harbor_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        let look = harbor_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.edge = Edge::Bottom;
+        (Ctx { apps: 0, monitor: 0, w, h }, st)
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn a_dock_that_hides_leaves_its_room_to_windows() {
+        let (_, mut st) = screen(1920.0, 1080.0);
+        for (edge, hide, want) in [
+            (Edge::Dock, Hide::Never, &[true, false][..]),
+            (Edge::Dock, Hide::Covered, &[false]),
+            (Edge::Dock, Hide::Always, &[false]),
+            (Edge::Bottom, Hide::Covered, &[]),
+            (Edge::Top, Hide::Never, &[false]),
+        ] {
+            (st.cfg.bar.edge, st.cfg.bar.hide) = (edge, hide);
+            assert_eq!(kept(&st), want);
+        }
+    }
+    #[test]
+    fn a_dock_and_a_menu_bar() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            st.cfg.bar.edge = Edge::Dock;
+            st.cfg.bar.order = Island::ALL.to_vec();
+            let v = islands(&st, &sh, &mut ctx, None);
+            let at = |i| v.iter().find(|x| x.0 == i).map(|x| x.1).unwrap();
+            assert_eq!((v[0].0, v[0].1.w), (Island::Front, w), "under all the others");
+            let (dock, pill) = (at(Island::Apps), at(Island::Pill));
+            assert!((dock.cx() - w / 2.0).abs() <= 1.0 && dock.bottom() < h && dock.y > h / 2.0);
+            assert!((pill.cx() - w / 2.0).abs() <= 1.0 && pill.bottom() <= bar::MENU);
+            let mut right: Vec<_> = v.iter().filter(|x| !matches!(x.0, Island::Front | Island::Pill | Island::Apps)).map(|x| x.1).collect();
+            right.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert_eq!(right.last(), Some(&at(Island::Status)), "the clock is in the corner");
+            assert!(right.windows(2).all(|r| r[0].right() <= r[1].x + 1.0) && right.last().unwrap().right() <= w);
+            // Panels hang from the menu bar and stand on the dock.
+            for (_, from) in &v[1..] {
+                let low = from.y > h / 2.0;
+                for r in [popover(&st, ctx, *from, (384.0, 500.0)), above(&st, ctx, *from, (300.0, 200.0), 10.0)] {
+                    assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= bar::MENU && r.bottom() <= if low { dock.y } else { h - MARGIN }, "{r:?} from {from:?}");
+                }
+            }
+            assert!(at_point(&st, ctx, 20.0, 10.0).y >= bar::MENU && at_point(&st, ctx, w / 2.0, h - 20.0).bottom() <= dock.y);
+        }
+    }
+    fn at_point(st: &State, ctx: Ctx, x: f32, y: f32) -> Rect {
+        at(st, ctx, x, y, (200.0, 240.0))
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
@@ -125,9 +255,9 @@ mod tests {
         let original = islands(&st, &sh, &mut ctx, None);
         st.cfg.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        let mut icon = smooth_platform::tray::Icon::default();
+        let mut icon = harbor_platform::tray::Icon::default();
         icon.pin_key = "app:chat:1".into();
-        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        icon.image = Some(harbor_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
         st.tray.push(icon);
         let shown = islands(&st, &sh, &mut ctx, None);
         assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
@@ -178,13 +308,24 @@ mod tests {
                         for (_, island) in &row {
                             match edge {
                                 Edge::Bottom => assert!(r.bottom() + 10.0 <= island.y),
-                                Edge::Top => assert!(r.y >= island.bottom() + 10.0),
+                                _ => assert!(r.y >= island.bottom() + 10.0),
                             }
                         }
                     }
                 }
             }
         }
+    }
+    #[test]
+    fn start_takes_the_whole_screen_next_to_a_dock_only() {
+        use crate::state::What;
+        use crate::views::{radius, start};
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        assert!(start::size(&st, ctx).0 < ctx.w);
+        st.cfg.bar.edge = Edge::Dock;
+        assert_eq!((start::size(&st, ctx), radius(&st, &What::Start, ctx.h)), ((ctx.w, ctx.h), 0.0));
+        st.cfg.bar.launchpad = false;
+        assert!(start::size(&st, ctx).0 < ctx.w);
     }
     #[test]
     fn start_and_search_share_an_anchor() {

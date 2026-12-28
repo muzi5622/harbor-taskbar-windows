@@ -3,9 +3,9 @@
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, span, ui_color};
 use crate::painter::TextStyle;
-use smooth_motion::Spring;
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use harbor_motion::Spring;
+use harbor_shapes::color::Color;
+use harbor_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -285,15 +285,43 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
-        let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
+    /// A formula in which `l` is the lens and `r` its reach.
+    fn formula(&self, e: String, reach: f32) -> Result<ExpressionAnimation> {
+        let e = self.props.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
+        Ok(e)
+    }
+    /// Let `v` grow up to `max` times. Its middle is that of `on`, in the lens' coordinates.
+    pub fn attach(&self, v: &Visual, on: &Visual, reach: f32, max: f32) -> Result<()> {
+        let near = "Max(0, 1 - Abs(v.Offset.X + v.Size.X / 2 - l.x) / r)";
+        let size = format!("1 + l.k * m * {near} * {near} * (3 - 2 * {near})");
+        let e = self.formula(format!("Vector3({size}, {size}, 1)"), reach)?;
+        e.SetReferenceParameter(h!("v"), on)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
+    }
+    /// Let a visual make room for what grows next to it: everything on one side moves away together, by up to `by`. `x` is the middle of the visual, if its own
+    /// offset does not tell.
+    pub fn part(&self, v: &Visual, x: Option<f32>, reach: f32, by: f32) -> Result<()> {
+        let x = x.map_or("this.Target.Offset.X + this.Target.Size.X / 2".into(), |x| format!("{x:.2}"));
+        let u = format!("Clamp(({x} - l.x) / r, -1, 1)");
+        let e = self.formula(format!("Matrix4x4.CreateFromTranslation(Vector3(l.k * b * {u} * (1.5 - 0.5 * {u} * {u}), 0, 0))"), reach)?;
+        e.SetScalarParameter(h!("b"), by)?;
+        v.StartAnimation(h!("TransformMatrix"), &e)
+    }
+    /// How much further the glass has to reach on both sides, when the outermost pictures are centred at `first` and `last`,
+    /// move by up to `by` and grow by `more` on each side.
+    pub fn widths(&self, (first, last): (f32, f32), reach: f32, by: f32, more: f32) -> Result<[ExpressionAnimation; 2]> {
+        let side = |far: String| -> Result<ExpressionAnimation> {
+            let u = format!("Clamp({far} / r, 0, 1)");
+            let near = format!("(1 - {u})");
+            let e = self.formula(format!("l.k * (b * {u} * (1.5 - 0.5 * {u} * {u}) + m * {near} * {near} * (3 - 2 * {near}))"), reach)?;
+            e.SetScalarParameter(h!("b"), by)?;
+            e.SetScalarParameter(h!("m"), more)?;
+            Ok(e)
+        };
+        Ok([side(format!("(l.x - {first:.2})"))?, side(format!("({last:.2} - l.x)"))?])
     }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)

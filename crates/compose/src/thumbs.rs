@@ -1,6 +1,7 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
-use smooth_shapes::{rect, Rect};
+use harbor_shapes::{rect, Rect};
 use std::ffi::c_void;
+use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -118,14 +119,15 @@ impl Thumbs {
         self.tree = None;
     }
     /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
-    pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
+    /// New ones appear within `fade`.
+    pub fn show(&mut self, list: &[(isize, Rect)], radius: f32, fade: Duration) {
         if !self.healthy() {
             self.recover();
         }
         if self.wanted == list {
             return;
         }
-        self.apply(list, radius, true);
+        self.apply(list, radius, true, fade);
         let mut rebuilt = false;
         loop {
             let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
@@ -134,11 +136,11 @@ impl Thumbs {
                 Recovery::Rebuild => {
                     rebuilt = true;
                     self.recover();
-                    self.apply(list, radius, true);
+                    self.apply(list, radius, true, fade);
                 }
                 Recovery::Plain => {
                     self.recover();
-                    self.apply(list, radius, false);
+                    self.apply(list, radius, false, fade);
                     break;
                 }
             }
@@ -146,7 +148,7 @@ impl Thumbs {
         self.wanted.clear();
         self.wanted.extend_from_slice(list);
     }
-    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
+    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool, fade: Duration) {
         let mut old = std::mem::take(&mut self.shown);
         for (source, at) in list {
             // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
@@ -154,7 +156,7 @@ impl Thumbs {
             let same = |p: &Pic| p.source == *source && (p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5;
             let pic = match old.iter().position(same) {
                 Some(i) => Some(old.remove(i).moved(*at)),
-                None => self.add(*source, *at, radius, rounded),
+                None => self.add(*source, *at, radius, rounded, fade),
             };
             self.shown.extend(pic);
         }
@@ -191,7 +193,7 @@ impl Thumbs {
             }
         }
     }
-    fn add(&mut self, src: isize, at: Rect, radius: f32, rounded: bool) -> Option<Pic> {
+    fn add(&mut self, src: isize, at: Rect, radius: f32, rounded: bool, fade: Duration) -> Option<Pic> {
         let win = self.win;
         let source = HWND(src as _);
         unsafe {
@@ -221,6 +223,8 @@ impl Thumbs {
                     if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
                         let v = IUnknown::from_raw(v);
                         if let Ok(page) = place(t, &v, q, k, (w, h), radius) {
+                            // Without it the picture is there at once, which is no harm.
+                            let _ = appear(t, &page, fade);
                             let _ = DwmUnregisterThumbnail(plain);
                             return Some(Pic { source: src, at, fills: q, k, id, page: Some(page) });
                         }
@@ -283,6 +287,21 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
     }
 }
 
+/// From nothing to all of it, quickly at first.
+fn appear(t: &Tree, page: &IDCompositionVisual2, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let d = time.as_secs_f64();
+    unsafe {
+        let a = t.dev.CreateAnimation()?;
+        // 1 - (1 - x/d)²
+        a.AddCubic(0.0, 0.0, (2.0 / d) as f32, (-1.0 / (d * d)) as f32, 0.0)?;
+        a.End(d, 1.0)?;
+        page.cast::<IDCompositionVisual3>()?.SetOpacity(&a)
+    }
+}
+
 impl Drop for Thumbs {
     fn drop(&mut self) {
         self.clear();
@@ -293,6 +312,18 @@ impl Drop for Thumbs {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_picture_can_fade_in() {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        // Never shown.
+        let win = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap();
+        let t = Tree::new(win).expect("a composition device");
+        let page = unsafe { t.dev.CreateVisual() }.unwrap();
+        appear(&t, &page, Duration::from_millis(150)).unwrap();
+        unsafe { t.dev.Commit() }.unwrap();
+        drop(t);
+        let _ = unsafe { DestroyWindow(win) };
+    }
     #[test]
     fn commit_failure_rebuilds_once_then_falls_back_to_plain() {
         assert_eq!(after_commit(true, false), Recovery::Done);

@@ -3,14 +3,14 @@
 use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
-use smooth_compose::play;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
-use smooth_core::config::Edge;
-use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use harbor_compose::glass::{fade, go, scale, zoom};
+use harbor_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use harbor_compose::play;
+use harbor_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use harbor_core::color::Color;
+use harbor_core::config::Island;
+use harbor_core::{rect, Rect};
+use harbor_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -41,7 +41,23 @@ fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
 /// How much an icon grows right under the pointer.
-const GROWTH: f32 = 1.4;
+const GROWTH: f32 = 1.6;
+/// How far the lens over the icons reaches, and how far they make room for what grows, in slots.
+const REACH: f32 = 2.2;
+const YIELD: f32 = 0.5;
+/// How the mark leans while Start is open.
+const LEAN: f32 = -16.0;
+
+/// How far the largest icon stands out above a dock.
+pub fn above_dock(st: &State) -> f32 {
+    if !st.cfg.bar.magnify {
+        return 0.0;
+    }
+    let icon = views::bar::icon_size(st);
+    // Its lower edge stays, and there is as much room above it as below.
+    let room = (views::bar::height(st, Island::Apps) - icon) / 2.0;
+    (icon * (GROWTH - 1.0) - room).max(0.0)
+}
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -85,7 +101,7 @@ impl Body {
         let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.st.pal.glow)?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
-        thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
+        thumb.SetBrush(&c.CreateColorBrushWithColor(harbor_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
@@ -202,7 +218,7 @@ impl Body {
         for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
             a.InsertKeyFrame(t, v)?;
         }
-        a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
+        a.SetDuration(harbor_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
     /// Begin where the page before this one had got to.
@@ -220,6 +236,8 @@ struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
+    /// Between the two: grows and leans.
+    arm: Option<ContainerVisual>,
 }
 
 /// What can happen to a picture.
@@ -230,6 +248,8 @@ pub enum Poke {
     /// So many units high.
     Hop(f32),
     Dip,
+    /// The pointer has come to it.
+    Wiggle,
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
@@ -454,7 +474,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, arm: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -467,13 +487,22 @@ impl Page {
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
+                    if d.at() != Some(r) && cx.st.cfg.bar.dock() && cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        // It stays below its icon.
+                        let slot = views::bar::slot(cx.st) * k;
+                        cx.lens.part(&d.visual.cast()?, Some(r.cx()), slot * REACH, slot * YIELD)?;
+                    }
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
-                        holder.Children()?.InsertAtTop(&l.visual)?;
+                        // What the pointer does to it happens in between, and needs no thought about the other two.
+                        let arm = cx.gfx.compositor.CreateContainerVisual()?;
+                        arm.Children()?.InsertAtTop(&l.visual)?;
+                        holder.Children()?.InsertAtTop(&arm)?;
+                        live.arm = Some(arm);
                         kids.InsertAtTop(&holder)?;
                         live.pic = Some((holder, l));
                     }
@@ -495,9 +524,15 @@ impl Page {
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                        let arm: Visual = live.arm.as_ref().unwrap().cast()?;
+                        arm.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                            let slot = views::bar::slot(cx.st) * k;
+                            let on: Visual = holder.cast()?;
+                            cx.lens.attach(&arm, &on, slot * REACH, GROWTH)?;
+                            if cx.st.cfg.bar.dock() {
+                                cx.lens.part(&on, None, slot * REACH, slot * YIELD)?;
+                            }
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -538,7 +573,7 @@ impl Page {
 
     /// The side of a picture that is towards the edge of the screen.
     fn ground(&self, cx: &Cx, h: f32) -> f32 {
-        if cx.st.cfg.bar.edge == Edge::Bottom {
+        if cx.st.cfg.bar.low(Island::Apps) {
             h
         } else {
             0.0
@@ -547,7 +582,7 @@ impl Page {
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+        let up = if cx.st.cfg.bar.low(Island::Apps) { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
@@ -555,13 +590,25 @@ impl Page {
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             // A smaller hop takes less time.
+            Poke::Hop(high) if cx.st.cfg.bar.dock() => {
+                // Larger icons go higher.
+                let up = high * up * (views::bar::icon_size(cx.st) / 26.0) * 1.35;
+                play::bounce(&v, up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0)))
+            }
             Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+            Poke::Wiggle => {
+                // Only the anchor hangs loose. The apps just grow.
+                if self.sprites.get(key).is_none_or(|l| l.sprite.draw != Drawn::Mark) {
+                    return Ok(());
+                }
+                play::wiggle(&v, if self.turned { LEAN } else { 0.0 }, 15.0, cx.motion.hop())
+            }
             Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
         }
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
-        let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
+        let down = if cx.st.cfg.bar.low(Island::Apps) { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };
             let far = (l.sprite.r.cx() - x).abs();
@@ -572,13 +619,13 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
+    /// The mark leans over while Start is open, and swings there and back.
     pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
         if std::mem::replace(&mut self.turned, on) == on {
             return Ok(());
         }
         match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { LEAN } else { 0.0 }, cx.motion.swing(), Duration::ZERO),
             None => Ok(()),
         }
     }
@@ -749,8 +796,9 @@ impl Page {
         }
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
-    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
-        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+    /// `fine`: many small steps, as from a touchpad, which are to stay under the finger.
+    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32, fine: bool) -> Result<bool> {
+        let spring = if fine { cx.motion.follow().map(|s| Spring::new(s.omega * 1.4, 1.0)) } else { cx.motion.scroll() };
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
@@ -778,6 +826,8 @@ impl Page {
 }
 
 pub struct Surface {
+    /// The middles of the outermost icons of a dock, while its glass follows them.
+    ends: Option<(f32, f32)>,
     pub what: What,
     key: views::Key,
     /// The list under the chrome changed since anyone asked: places have new numbers.
@@ -797,14 +847,22 @@ impl Surface {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
+        match what {
+            // The menu bar is one piece of glass without an edge, and what is on it needs none of its own.
+            What::Island(Island::Front) => glass.bare(true, false, false)?,
+            What::Island(Island::Pill) if cx.st.cfg.bar.dock() => glass.bare(true, true, false)?,
+            What::Island(i) if cx.st.cfg.bar.dock() && *i != Island::Apps => glass.bare(false, false, false)?,
+            _ => {}
+        }
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, ends: None };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
+        s.widen(cx)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -853,7 +911,22 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
+        self.widen(cx)?;
         self.glass.move_to(self.shape(cx, r), spring)
+    }
+    /// The glass of a dock grows with what is on it.
+    fn widen(&mut self, cx: &Cx) -> Result<()> {
+        let bar = &cx.st.cfg.bar;
+        let grows = self.what == What::Island(Island::Apps) && bar.dock() && bar.magnify && !cx.motion.reduced;
+        let at = self.page.out.sprites.iter().filter(|s| grows && s.magnify).map(|s| px(s.r, cx.scale).cx());
+        let ends = at.fold(None, |e: Option<(f32, f32)>, x| Some(e.map_or((x, x), |(a, b)| (a.min(x), b.max(x)))));
+        if ends == self.ends {
+            return Ok(());
+        }
+        self.ends = ends;
+        let slot = views::bar::slot(cx.st) * cx.scale;
+        let more = views::bar::icon_size(cx.st) * cx.scale * (GROWTH - 1.0) / 2.0;
+        self.glass.widen(ends.map(|e| cx.lens.widths(e, slot * REACH, slot * YIELD, more)).transpose()?)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
@@ -867,7 +940,10 @@ impl Surface {
             b.resume(cx, &self.what, old.scroll)?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
-        Ok(())
+        // The size of the icons may be another one.
+        self.ends = None;
+        self.glass.widen(None)?;
+        self.widen(cx)
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
@@ -890,6 +966,26 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The compositor reads the formulas only when they start, so a slip in one would show nowhere else.
+    #[test]
+    fn the_compositor_understands_the_dock() {
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        let lens = Lens::new(&gfx).unwrap();
+        let v: Visual = gfx.compositor.CreateContainerVisual().unwrap().cast().unwrap();
+        let on: Visual = gfx.compositor.CreateContainerVisual().unwrap().cast().unwrap();
+        lens.attach(&v, &on, 100.0, GROWTH).unwrap();
+        lens.part(&on, None, 100.0, 20.0).unwrap();
+        lens.part(&on, Some(42.5), 100.0, 20.0).unwrap();
+        lens.follow(60.0).unwrap();
+        let glass = Glass::new(&gfx, (800.0, 600.0)).unwrap();
+        glass.widen(Some(lens.widths((20.0, 400.0), 100.0, 20.0, 10.0).unwrap())).unwrap();
+        glass.widen(None).unwrap();
+        play::wiggle(&v, LEAN, 15.0, Duration::from_millis(500)).unwrap();
+        play::bounce(&v, 30.0, Duration::from_millis(500)).unwrap();
+    }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {

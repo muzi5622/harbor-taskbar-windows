@@ -607,6 +607,8 @@ impl App {
                 self.keep(StashKind::Text(line.clone()));
                 crate::uia::announce(self, &format!("{} {line}", tr("Path for WSL copied")));
                 (self.st.tools.files, self.st.tools.line) = (files, Some(line));
+                self.st.tooled = Some(Instant::now() + Duration::from_millis(1500));
+                self.dirty |= topic::PILL;
             }
             Some(_) => self.say(tr("That did not work"), ""),
             None => self.say(tr("That did not work"), tr("There is no path for this in WSL")),

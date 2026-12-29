@@ -650,7 +650,8 @@ fn front(f: &mut Flow, st: &State, ctx: Ctx) {
         if st.dropping {
             // The whole bar takes it, and says so without a word.
             let a = rect(0.0, 0.0, ctx.w, MENU);
-            ui.p.fill_gradient(a, 0.0, &[(0.0, c.accent.alpha(0.18)), (1.0, c.accent.alpha(0.55))], false);
+            let much = if st.on_tools { 0.3 } else { 1.0 };
+            ui.p.fill_gradient(a, 0.0, &[(0.0, c.accent.alpha(0.18 * much)), (1.0, c.accent.alpha(0.55 * much))], false);
             ui.p.fill(rect(0.0, MENU - 2.0, ctx.w, 2.0), 0.0, c.accent);
         }
     }
@@ -663,7 +664,17 @@ fn front(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(2.0);
     let word = f.sh.measure(tr("Tools"), 13.0, 400, None).0.ceil();
     f.add(word + 41.0, |ui, r| {
-        ui.p.icon(g::SHIELD, rect(r.x + 10.0, r.y, 14.0, r.h), 13.0, c.text);
+        // Files let go right here give their path for WSL.
+        let sign = if st.tooled.is_some() {
+            ui.p.fill(r.inset(2.0, 3.0), 7.0, c.good.alpha(0.35));
+            g::CHECK
+        } else if st.dropping && st.on_tools {
+            ui.p.fill(r.inset(2.0, 3.0), 7.0, c.accent);
+            g::COPY
+        } else {
+            g::SHIELD
+        };
+        ui.p.icon(sign, rect(r.x + 10.0, r.y, 14.0, r.h), 13.0, c.text);
         ui.text(tr("Tools"), rect(r.x + 30.0, r.y, word + 2.0, r.h), 13.0, 400, c.text);
         ui.spot(r, tr("Tools"), 6.0, Act::Toggle(What::Tools)).alt = Act::Open(What::Menu(Menu::Bar));
     });
@@ -693,7 +704,7 @@ fn shelf(f: &mut Flow, st: &State) {
     let col = if new { c.good } else { c.accent };
     f.add(28.0 + shown as f32 * 26.0 + more, |ui, r| {
         let a = r.inset(0.0, 3.0);
-        ui.p.fill(a, 7.0, col.alpha(if st.dropping { 0.45 } else { 0.2 }));
+        ui.p.fill(a, 7.0, col.alpha(if st.dropping && !st.on_tools { 0.45 } else { 0.2 }));
         let glyph = if st.dropping {
             g::DOWNLOAD
         } else if new {

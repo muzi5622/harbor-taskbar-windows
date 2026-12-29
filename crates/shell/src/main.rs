@@ -57,6 +57,11 @@ fn main() {
     harbor_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
+        // How the task that Windows runs at every sign-in starts it.
+        install::SIGN_IN => {
+            taskbar::wait_for_explorer(Duration::from_secs(20));
+            run(false)
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");

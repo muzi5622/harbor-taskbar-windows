@@ -123,6 +123,14 @@ pub fn finish(time: Duration) -> bool {
     }
 }
 
+/// Right after signing in there may be no taskbar yet that could be replaced.
+pub fn wait_for_explorer(time: Duration) {
+    let since = Instant::now();
+    while explorer_bars().is_empty() && since.elapsed() < time {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 

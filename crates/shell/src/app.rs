@@ -281,7 +281,9 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
-        st.autostart = crate::install::autostart();
+        if !st.cfg.general.welcomed {
+            st.autostart = crate::install::autostart();
+        }
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -380,6 +382,9 @@ impl App {
         }
         a.arrived();
         crate::drop::clean();
+        if !run.trial && !run.hands_off {
+            os::util::thread("signin", crate::install::start_sooner);
+        }
         // Starting leaves a lot behind.
         a.after(Tick::Trim, 15_000);
         if !a.st.cfg.general.welcomed && !run.hands_off {
@@ -548,7 +553,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.shelved];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.shelved, self.st.tooled];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -616,6 +621,9 @@ impl App {
                 }
                 if self.st.shelved.is_some_and(|t| t <= now) {
                     self.st.shelved = None;
+                }
+                if self.st.tooled.is_some_and(|t| t <= now) {
+                    self.st.tooled = None;
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;

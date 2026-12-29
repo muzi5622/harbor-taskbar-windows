@@ -4,7 +4,9 @@
 
 A macOS-style Dock and menu bar that replaces the Windows 11 taskbar. One small native program written in Rust.
 
-![The menu bar at the top with quick settings open, and the Dock at the bottom](docs/images/harbor-desktop.png)
+![The menu bar at the top with quick settings open, and the Dock at the bottom](docs/images/desktop.png)
+
+![Icons in the Dock grow under the pointer](docs/images/dock.gif)
 
 Harbor is a customised version of [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors. Most of
 the engine is their work; the Dock, the menu bar and the features marked **new** below were added here, starting in
@@ -33,6 +35,9 @@ time: choose **More info → Run anyway**. It needs Windows 11 on x64, and no ad
 ### Dock
 - Icons grow under the pointer, their neighbours move aside, and the Dock widens with them. **New**
 - Point at an open app to see its windows. The red X on a preview closes that window. **New**
+
+![A preview of an open window with its red X](docs/images/preview.png)
+
 - The Dock slides away when a window needs the room. Touch the bottom edge to bring it back. **New**
 - The bottom edge lights up when you touch it, also when the Dock is already there. **New**
 - The Recycle Bin is at the right end. Click to open it, right-click to empty it, or drop files on it to delete them. **New**
@@ -42,7 +47,7 @@ time: choose **More info → Run anyway**. It needs Windows 11 on x64, and no ad
 - Type to search apps, files, settings and the web, or to calculate.
 - Press <kbd>Esc</kbd> or click an empty place to close it.
 
-![Start on the whole screen](docs/images/harbor-start.png)
+![Start opens on the whole screen, scrolls and closes](docs/images/start.gif)
 
 ### Menu bar
 - The anchor at the left has sleep, restart, shut down and **Keep awake**, which stops the PC from going to sleep by
@@ -69,22 +74,37 @@ and 16 languages.
 | <kbd>Win</kbd>+<kbd>V</kbd> | What you copied |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | Windows |
 
-## Holding files on the menu bar
+## Holding files on the menu bar (new)
+
+![A file dropped on Tools, then one dropped on the bar and dragged out again](docs/images/drop.gif)
 
 Drag files, or a picture from a web page, onto the menu bar. It lights up and they wait there while you switch windows. Then
 drag them on into another program, one by one, or all together by the sign in front. A right click takes them off again. The
 files themselves stay where they are. The bar forgets them when Harbor ends, and deletes its copies of pictures from web pages
 at the next start.
 
-## Tools for WSL and security work
+| Let go of a file on | What happens |
+|---|---|
+| **Tools** | Its path for WSL is copied. The button turns green |
+| Anywhere else on the menu bar | Harbor holds the file until you drag it on |
 
-Drop files on the panel under **Tools**, or click one that waits on the menu bar, to copy its path for WSL:
+## Tools for WSL and security work (new)
+
+<img src="docs/images/tools.png" width="480" alt="The Tools panel">
+
+Drop files on **Tools**, or click one that waits on the menu bar, to copy its path for WSL:
 `C:\Users\me\a.txt` becomes `/mnt/c/Users/me/a.txt`, in quotes if it needs them. Several files are put on one line.
 
 **Tools** in the menu bar also converts what you copied (paths, Base64, URL, hex, defang and refang, JWT, SHA-256), shows the
 addresses of this PC, and starts programs such as Burp Suite, Caido and Wireshark if they are installed. Everything is worked
 out on your PC. A JWT is only decoded; its signature is not checked. Paths assume that WSL mounts drives under `/mnt`, as it
 does unless you change that.
+
+## Starting with Windows
+
+Switch on **Settings → General → Start with Windows**. Harbor then starts through a task of its own as soon as you sign in,
+without waiting for the other programs that start with Windows. The task is called *Harbor (your user name)* in the Task
+Scheduler, so it is not in the list of startup apps in Task Manager.
 
 ## Settings worth knowing
 
@@ -120,6 +140,11 @@ uses the segment heap of Windows. A second, tiny process waits in the background
 No telemetry and no account. Harbor goes online only for what you use or switch on: weather, GitHub activity, calendar links, web
 addresses you add, and the check for updates, which is off by default. Clipboard history is on by default and stays on your
 PC; it skips what password managers mark as private.
+
+## About the pictures
+
+They show Harbor on a real PC. The wallpaper, the name of the network, the addresses and the user name are blurred. The pointer was
+added afterwards, and so was the file being dragged.
 
 ## Known limits
 

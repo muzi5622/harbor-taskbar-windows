@@ -419,6 +419,10 @@ pub struct State {
     pub shelf: Vec<String>,
     /// Until when it shows that something has just arrived there.
     pub shelved: Option<Instant>,
+    /// What is dragged is over the button of the tools, which gives its path for WSL instead of keeping it.
+    pub on_tools: bool,
+    /// Until when that button says that the path was copied.
+    pub tooled: Option<Instant>,
     /// Something is dragged over the menu bar.
     pub dropping: bool,
     pub battery: Option<os::power::Battery>,
@@ -513,6 +517,8 @@ impl State {
             tools: Default::default(),
             shelf: vec![],
             shelved: None,
+            on_tools: false,
+            tooled: None,
             dropping: false,
             levels: Default::default(),
             sound: Default::default(),

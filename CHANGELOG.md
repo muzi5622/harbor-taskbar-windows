@@ -4,6 +4,11 @@ What is under a version here becomes the text of its release, and what the progr
 those who use Harbor: what they will notice, in plain words. Up to 0.6.0 this is the history of
 [Smooth](https://github.com/fursonek/smooth), which Harbor is based on.
 
+## 0.7.1
+
+- Harbor starts as soon as you sign in. Before, Windows started it only after all your other startup programs.
+- Let go of a file on the Tools button to copy its path for WSL. The rest of the menu bar holds the file, as before.
+
 ## 0.7.0
 
 Harbor, based on Smooth 0.6.0.

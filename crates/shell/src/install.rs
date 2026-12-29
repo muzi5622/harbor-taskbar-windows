@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use harbor_core::i18n::tr;
 use harbor_core::store::write_atomic;
 use harbor_core::APP;
-use harbor_platform::{apps, taskbar, util};
+use harbor_platform::{apps, signin, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 type Done = windows::core::Result<()>;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Tells a start by Windows from one by hand.
+pub const SIGN_IN: &str = "--signin";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Harbor";
@@ -33,16 +35,34 @@ fn wrong(m: impl std::fmt::Display) -> Error {
 }
 
 pub fn autostart() -> bool {
+    signin::on(APP) || listed()
+}
+/// In the list that Explorer works through after signing in. Earlier versions used it, and it remains for when there is no other way.
+fn listed() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
-    } else {
+        return start_with_windows(&exe().to_string_lossy());
+    }
+    signin::remove(APP);
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+    Ok(())
+}
+fn start_with_windows(path: &str) -> Done {
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    if signin::add(APP, path, SIGN_IN).is_ok() {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
+        return Ok(());
+    }
+    util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))
+}
+/// Whoever has it switched on from an earlier version gets the quick way too.
+pub fn start_sooner() {
+    if exe() == home().join("harbor.exe") && listed() {
+        let _ = start_with_windows(&exe().to_string_lossy());
     }
 }
 
@@ -102,8 +122,8 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        if autostart() {
+            start_with_windows(&path)?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }

@@ -1340,6 +1340,7 @@ impl App {
                 self.hold_over_bin(n, Some((x, y)));
                 let ours = self.takes_files(n, x, y);
                 self.hold_over_tools(ours);
+                self.over_the_tools(ours && self.on_tools_button(n, x, y));
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && !ours && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
@@ -1352,6 +1353,7 @@ impl App {
             None => {
                 self.hold_over_bin(n, None);
                 self.hold_over_tools(false);
+                self.over_the_tools(false);
                 self.after(Tick::Unhover, 350)
             }
         }
@@ -1371,6 +1373,15 @@ impl App {
             self.dirty |= topic::PILL | topic::VIEW;
         }
     }
+    fn over_the_tools(&mut self, on: bool) {
+        if std::mem::replace(&mut self.st.on_tools, on) != on {
+            self.dirty |= topic::PILL;
+        }
+    }
+    fn on_tools_button(&self, n: usize, x: f32, y: f32) -> bool {
+        let spot = self.screens[n].hit(&self.st, x, y).and_then(|(s, p)| self.screens[n].spot(s, p?));
+        spot.is_some_and(|(s, _)| matches!(s.act, Act::Toggle(What::Tools)))
+    }
     /// Whether that is on the Recycle Bin, which then looks as it does under the pointer.
     fn hold_over_bin(&mut self, n: usize, at: Option<(f32, f32)>) -> bool {
         let spot = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).and_then(|(s, p)| self.screens[n].spot(s, p?));
@@ -1389,8 +1400,9 @@ impl App {
             let binned = self.hold_over_bin(n, Some(at));
             self.hold_over_bin(n, None);
             self.hold_over_tools(false);
+            self.over_the_tools(false);
             if !binned && !files.is_empty() && self.takes_files(n, at.0, at.1) {
-                if at.1 < crate::views::bar::MENU && self.st.cfg.bar.dock() {
+                if at.1 < crate::views::bar::MENU && self.st.cfg.bar.dock() && !self.on_tools_button(n, at.0, at.1) {
                     self.shelve(files);
                 } else {
                     self.for_wsl(files);

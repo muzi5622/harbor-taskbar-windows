@@ -220,10 +220,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Tools
         }
         "tools-empty" => What::Tools,
-        "shelf" | "shelf-drop" => {
+        "shelf" | "shelf-drop" | "shelf-tools" => {
             st.shelf = ["notepad.exe", "System32", "win.ini", "explorer.exe", "regedit.exe"].map(|f| format!("C:\\Windows\\{f}")).into();
             st.shelf.truncate(if name == "shelf" { 3 } else { 5 });
-            st.dropping = name == "shelf-drop";
+            st.dropping = matches!(name, "shelf-drop" | "shelf-tools");
+            st.on_tools = name == "shelf-tools";
             return Some(vec![]);
         }
         "menu" => What::Menu(Menu::App("Notes".into())),

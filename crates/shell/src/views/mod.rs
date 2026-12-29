@@ -147,7 +147,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         // It lights up and goes out again, and does not jump.
-        What::Island(I::Front) => (format!("front{}{}{}", st.dropping, st.shelf.len(), st.shelved.is_some()), String::new()),
+        What::Island(I::Front) => (format!("front{}{}{}{}{}", st.dropping, st.on_tools, st.shelf.len(), st.shelved.is_some(), st.tooled.is_some()), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

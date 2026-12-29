@@ -33,10 +33,6 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
-    /// Three fingers up: all windows side by side.
-    AllWindows,
-    /// Three fingers down.
-    Desktop,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -331,14 +327,11 @@ fn mask_key() -> bool {
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
-/// Press these together for the user.
-pub fn tap(keys: &[VIRTUAL_KEY]) {
-    let all: Vec<INPUT> = keys.iter().map(|k| press(*k, false)).chain(keys.iter().rev().map(|k| press(*k, true))).collect();
-    unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
-}
 /// Press Ctrl+V for the user.
 pub fn paste() {
-    tap(&[VK_CONTROL, VK_V]);
+    unsafe {
+        SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+    }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {

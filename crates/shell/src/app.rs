@@ -1354,6 +1354,7 @@ impl App {
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
+                os::touchpad::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
             }
@@ -2328,6 +2329,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         os::touchpad::stop();
+        os::touchpad::restore();
         tray::stop();
         self.screens.clear();
         if !self.run.trial {

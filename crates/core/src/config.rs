@@ -197,7 +197,7 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
-    /// Swipes with three fingers do what they do in Windows, but with our switcher. Off until Windows leaves them to us.
+    /// Swipes with three fingers open our switcher. Off at first, as it changes a setting of Windows while Harbor runs.
     pub swipe: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.

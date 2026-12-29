@@ -1188,8 +1188,6 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
-            Key::AllWindows => harbor_platform::touchpad::all_windows(),
-            Key::Desktop => self.show_desktop(),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {

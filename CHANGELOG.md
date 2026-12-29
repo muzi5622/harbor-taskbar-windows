@@ -4,6 +4,12 @@ What is under a version here becomes the text of its release, and what the progr
 those who use Harbor: what they will notice, in plain words. Up to 0.6.0 this is the history of
 [Smooth](https://github.com/fursonek/smooth), which Harbor is based on.
 
+## 0.7.5
+
+- The three-finger swipe no longer needs a visit to the settings of Windows: Harbor switches the switcher of Windows off while
+  it runs, and back on when it quits or the option is switched off.
+- Only left and right count. Up and down do nothing.
+
 ## 0.7.4
 
 - Swipe with three fingers on the touchpad to use the switcher of Harbor: sideways switches windows, up shows them all, down

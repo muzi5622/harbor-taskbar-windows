@@ -371,8 +371,8 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             if harbor_platform::touchpad::there() {
-                l.toggle(tr("Three-finger swipe"), tr("Sideways switches windows, up shows them all, down the desktop"), cfg.general.swipe, |c| c.general.swipe ^= true);
-                if cfg.general.swipe {
+                l.toggle(tr("Three-finger swipe"), tr("Swipe left or right to switch windows, instead of the switcher in Windows"), cfg.general.swipe, |c| c.general.swipe ^= true);
+                if cfg.general.swipe && harbor_platform::touchpad::both() {
                     l.button(tr("Set three-finger swipes to “Nothing” in Windows"), tr("Otherwise both answer"), tr("Open settings"), Act::Url("ms-settings:devices-touchpad".into()));
                 }
             }

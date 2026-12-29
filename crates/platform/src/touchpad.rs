@@ -1,15 +1,18 @@
 //! Swipes with three fingers. Windows has a switcher of its own for them, and no program can take its place. So we read
-//! the touchpad ourselves, while Windows is told by the user to leave these swipes alone.
+//! the touchpad ourselves, and Windows is told to leave these swipes alone for as long as we do.
 use crate::keys::{Key, SWITCHING};
+use crate::util::{data_dir, reg_delete, reg_set_u32, reg_u32};
 use crate::Post;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Devices::HumanInterfaceDevice::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -83,7 +86,7 @@ impl Swipe {
                 self.stage = Stage::Side(mid.0);
             }
             Stage::Down if dy.abs() >= BEGIN && dy.abs() > dx.abs() * 1.2 => {
-                out.push(if dy < 0.0 { Key::AllWindows } else { Key::Desktop });
+                // Up and down mean nothing, and what follows is not meant to switch either.
                 self.stage = Stage::Done;
             }
             Stage::Side(at) => {
@@ -268,8 +271,14 @@ pub fn there() -> bool {
         })
     }
 }
-/// Does nothing if it is already listening.
+/// Listen for swipes, and have Windows ignore them. Does nothing if it is already listening.
 pub fn start(post: Post<Key>) {
+    listen_in(post);
+    if THREAD.load(Relaxed) != 0 {
+        quiet(true);
+    }
+}
+fn listen_in(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
         return;
     }
@@ -297,7 +306,9 @@ pub fn start(post: Post<Key>) {
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(1));
 }
+/// The other way round.
 pub fn stop() {
+    quiet(false);
     let t = THREAD.load(Relaxed);
     if t != 0 {
         let _ = unsafe { PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0)) };
@@ -310,9 +321,114 @@ pub fn stop() {
     }
 }
 
-/// All windows side by side, as Windows shows them with Win+Tab.
-pub fn all_windows() {
-    crate::keys::tap(&[VK_LWIN, VK_TAB]);
+// The swipes of Windows itself. Explorer remembers the settings of the touchpad, and looks again only when somebody says that
+// one has changed. That is how the Settings app does it, too. Microsoft does not document any of this.
+const PLACE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad";
+const SLIDE: &str = "ThreeFingerSlideEnabled";
+const NOTHING: u32 = 0;
+/// The number Explorer has for this setting.
+const SLIDE_ID: i32 = 17;
+const SHELL: GUID = GUID::from_u128(0xc2f03a33_21f5_47fa_b4bb_156362a2f239);
+const SETTINGS: GUID = GUID::from_u128(0x53660488_8855_460b_a9ab_5cfc6b5012ca);
+
+#[interface("4214f6fa-eb36-4e2f-9ca2-23fdc1832df7")]
+unsafe trait ISettings: IUnknown {
+    fn changed(&self, id: i32) -> HRESULT;
+    fn bool(&self, id: i32, value: *mut i32) -> HRESULT;
+    fn number(&self, id: i32, value: *mut u32) -> HRESULT;
+}
+/// Have Explorer look at the setting again. Is it now what it should be?
+fn tell(value: u32) -> bool {
+    let ask = || unsafe {
+        let shell: IServiceProvider = CoCreateInstance(&SHELL, None, CLSCTX_LOCAL_SERVER)?;
+        let s: ISettings = shell.QueryService(&SETTINGS)?;
+        s.changed(SLIDE_ID).ok()?;
+        let mut v = u32::MAX;
+        s.number(SLIDE_ID, &mut v).ok()?;
+        Ok::<_, Error>(v)
+    };
+    ask().is_ok_and(|v| v == value)
+}
+
+/// Should the swipes of Windows be off?
+static QUIET: AtomicBool = AtomicBool::new(false);
+/// Windows did not listen, so the user has to do it.
+static DEAF: AtomicBool = AtomicBool::new(false);
+static ONE: Mutex<()> = Mutex::new(());
+
+/// What was set before; empty for nothing. There only while Harbor has the swipes.
+fn note() -> std::path::PathBuf {
+    data_dir().join("touchpad.txt")
+}
+fn take() -> bool {
+    let was = reg_u32(HKEY_CURRENT_USER, PLACE, SLIDE);
+    if was == Some(NOTHING) {
+        return true;
+    }
+    // Without the note nobody could undo it.
+    if std::fs::write(note(), was.map(|v| v.to_string()).unwrap_or_default()).is_err() {
+        return false;
+    }
+    if reg_set_u32(HKEY_CURRENT_USER, PLACE, SLIDE, NOTHING).is_ok() && tell(NOTHING) {
+        return true;
+    }
+    give_back();
+    false
+}
+fn give_back() {
+    let Ok(t) = std::fs::read_to_string(note()) else { return };
+    // Whoever has chosen something else in the meantime meant it.
+    if reg_u32(HKEY_CURRENT_USER, PLACE, SLIDE) == Some(NOTHING) {
+        // Without a value Windows switches apps, which is 1.
+        let was = t.trim().parse().ok();
+        match was {
+            Some(v) => drop(reg_set_u32(HKEY_CURRENT_USER, PLACE, SLIDE, v)),
+            None => reg_delete(HKEY_CURRENT_USER, PLACE, SLIDE),
+        }
+        // If Explorer is not there to hear it, it will read it when it starts.
+        tell(was.unwrap_or(1));
+    }
+    let _ = std::fs::remove_file(note());
+}
+/// Switch the swipes of Windows off, or back on. Explorer may take its time, so this does not wait.
+fn quiet(on: bool) {
+    if QUIET.swap(on, Relaxed) == on && (on || !note().exists()) {
+        return;
+    }
+    crate::util::thread("swipes", || {
+        // Right after signing in, Explorer may not be ready.
+        for _ in 0..10 {
+            {
+                let _one = ONE.lock();
+                if !QUIET.load(Relaxed) {
+                    return give_back();
+                }
+                if take() {
+                    return DEAF.store(false, Relaxed);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        DEAF.store(QUIET.load(Relaxed), Relaxed);
+    });
+}
+/// Give Windows its swipes back, and wait for it, but not for long. Safe to call at any time, from any process.
+pub fn restore() {
+    QUIET.store(false, Relaxed);
+    if !note().exists() {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::util::thread("swipes", move || {
+        let _one = ONE.lock();
+        give_back();
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+}
+/// Do both answer, because Windows could not be told to leave the swipes to us?
+pub fn both() -> bool {
+    DEAF.load(Relaxed)
 }
 
 #[cfg(test)]
@@ -343,11 +459,40 @@ mod tests {
         assert_eq!(k, [Key::Switch(false), Key::Switch(false), Key::Switch(false), Key::Switch(true)]);
     }
     #[test]
-    fn up_and_down_happen_once() {
-        for (y, key) in [(0.1, Key::AllWindows), (0.5, Key::Desktop)] {
+    fn up_and_down_mean_nothing() {
+        for y in [0.1, 0.5] {
             let mut s = Swipe::default();
-            assert_eq!(go(&mut s, &[(0.5, 0.3), (0.51, y), (0.9, y)]), [key]);
+            assert_eq!(go(&mut s, &[(0.5, 0.3), (0.51, y), (0.9, y)]), []);
             assert_eq!(s.feed(&[]), []);
+            assert_eq!(go(&mut s, &[(0.4, 0.3), (0.5, 0.3)]), [Key::Switch(false)]);
+        }
+    }
+    /// Changes the setting of this computer for a moment. Not while Harbor is running with swipes.
+    #[test]
+    #[ignore]
+    fn windows_lets_go_and_takes_back() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let now = || reg_u32(HKEY_CURRENT_USER, PLACE, SLIDE);
+        let was = now();
+        assert!(!note().exists(), "Harbor has them");
+        for start in [None, Some(1), Some(3)] {
+            match start {
+                Some(v) => reg_set_u32(HKEY_CURRENT_USER, PLACE, SLIDE, v).unwrap(),
+                None => reg_delete(HKEY_CURRENT_USER, PLACE, SLIDE),
+            }
+            let (taken, off, noted) = (take(), now(), note().exists());
+            // As if Harbor had crashed and started again.
+            let again = take();
+            give_back();
+            let back = (now(), note().exists(), tell(start.unwrap_or(1)));
+            match was {
+                Some(v) => reg_set_u32(HKEY_CURRENT_USER, PLACE, SLIDE, v).unwrap(),
+                None => reg_delete(HKEY_CURRENT_USER, PLACE, SLIDE),
+            }
+            let end = tell(was.unwrap_or(1));
+            assert_eq!((taken, off, noted, again, back, end), (true, Some(0), true, true, (start, false, true), true), "from {start:?}");
         }
     }
     #[test]
@@ -384,7 +529,7 @@ mod tests {
         }
         let heard = std::sync::Arc::new(AtomicU32::new(0));
         let h = heard.clone();
-        start(std::sync::Arc::new(move |k| {
+        listen_in(std::sync::Arc::new(move |k| {
             h.fetch_add(1, Relaxed);
             println!("{k:?}");
         }));

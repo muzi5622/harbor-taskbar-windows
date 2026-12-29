@@ -111,6 +111,7 @@ Scheduler, so it is not in the list of startup apps in Task Manager.
 | Setting | Where |
 |---|---|
 | Keep the Dock always visible | Bar → Hide by itself → Never |
+| Hide Tools | Bar → Islands → Tools |
 | Hot corners | Bar → Hot corners |
 | Smaller Start, Recycle Bin, icon size | Bar → Apps |
 | Speed and style of the animations | Appearance |

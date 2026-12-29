@@ -569,6 +569,7 @@ Top right = Superior direito
 Bottom left = Inferior esquerdo
 Bottom right = Inferior direito
 Tools = Ferramentas
+Paths for WSL, conversions and addresses = Caminhos para WSL, conversões e endereços
 Convert what you copied = Converter o que copiou
 Encode = Codificar
 Decode = Decodificar

@@ -566,6 +566,7 @@ Top right = Oben rechts
 Bottom left = Unten links
 Bottom right = Unten rechts
 Tools = Werkzeuge
+Paths for WSL, conversions and addresses = Pfade für WSL, Umwandlungen und Adressen
 Convert what you copied = Kopiertes umwandeln
 Encode = Kodieren
 Decode = Dekodieren

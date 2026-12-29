@@ -569,6 +569,7 @@ Top right = Trên bên phải
 Bottom left = Dưới bên trái
 Bottom right = Dưới bên phải
 Tools = Công cụ
+Paths for WSL, conversions and addresses = Đường dẫn cho WSL, chuyển đổi và địa chỉ
 Convert what you copied = Chuyển đổi nội dung đã sao chép
 Encode = Mã hóa
 Decode = Giải mã

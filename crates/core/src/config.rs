@@ -248,6 +248,8 @@ pub struct Bar {
     pub trash: bool,
     /// With a dock, Start takes the whole screen.
     pub launchpad: bool,
+    /// Paths for WSL, conversions and the like. Not everybody needs them.
+    pub tools: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -433,6 +435,7 @@ impl Default for Bar {
             magnify: true,
             trash: true,
             launchpad: true,
+            tools: true,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,

@@ -566,6 +566,7 @@ Top right = Jobb felső
 Bottom left = Bal alsó
 Bottom right = Jobb alsó
 Tools = Eszközök
+Paths for WSL, conversions and addresses = WSL-útvonalak, átalakítások és címek
 Convert what you copied = A másolt tartalom átalakítása
 Encode = Kódolás
 Decode = Dekódolás

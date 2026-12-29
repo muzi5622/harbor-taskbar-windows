@@ -568,6 +568,7 @@ Top right = Sağ üst
 Bottom left = Sol alt
 Bottom right = Sağ alt
 Tools = Araçlar
+Paths for WSL, conversions and addresses = WSL yolları, dönüştürmeler ve adresler
 Convert what you copied = Kopyalananı dönüştür
 Encode = Kodla
 Decode = Çöz

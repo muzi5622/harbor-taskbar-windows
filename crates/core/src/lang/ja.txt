@@ -568,6 +568,7 @@ Top right = 右上
 Bottom left = 左下
 Bottom right = 右下
 Tools = ツール
+Paths for WSL, conversions and addresses = WSL のパス、変換、アドレス
 Convert what you copied = コピーした内容を変換
 Encode = エンコード
 Decode = デコード

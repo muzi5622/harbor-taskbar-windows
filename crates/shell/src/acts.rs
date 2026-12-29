@@ -148,6 +148,8 @@ impl App {
                 self.hide_tip();
                 self.dirty |= topic::PILL;
             }
+            // Those who have no use for the tools have none for such a path.
+            Act::ShelfPath(_) if !self.st.cfg.bar.tools => {}
             Act::ShelfPath(i) => {
                 let files = match i {
                     Some(i) => self.st.shelf.get(i).cloned().into_iter().collect(),

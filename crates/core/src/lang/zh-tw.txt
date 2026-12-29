@@ -568,6 +568,7 @@ Top right = 右上角
 Bottom left = 左下角
 Bottom right = 右下角
 Tools = 工具
+Paths for WSL, conversions and addresses = WSL 路徑、轉換和位址
 Convert what you copied = 轉換已複製的內容
 Encode = 編碼
 Decode = 解碼

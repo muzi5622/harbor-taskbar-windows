@@ -138,7 +138,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        if name == "Weather" && st.weather.is_none() || name == "Tools" && !st.cfg.bar.tools {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {

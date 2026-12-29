@@ -565,6 +565,7 @@ Top right = Справа вверху
 Bottom left = Слева внизу
 Bottom right = Справа внизу
 Tools = Инструменты
+Paths for WSL, conversions and addresses = Пути для WSL, преобразования и адреса
 Convert what you copied = Преобразовать скопированное
 Encode = Кодировать
 Decode = Декодировать

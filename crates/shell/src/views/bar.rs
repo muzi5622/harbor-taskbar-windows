@@ -662,22 +662,24 @@ fn front(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Bar));
     });
     f.gap(2.0);
-    let word = f.sh.measure(tr("Tools"), 13.0, 400, None).0.ceil();
-    f.add(word + 41.0, |ui, r| {
-        // Files let go right here give their path for WSL.
-        let sign = if st.tooled.is_some() {
-            ui.p.fill(r.inset(2.0, 3.0), 7.0, c.good.alpha(0.35));
-            g::CHECK
-        } else if st.dropping && st.on_tools {
-            ui.p.fill(r.inset(2.0, 3.0), 7.0, c.accent);
-            g::COPY
-        } else {
-            g::SHIELD
-        };
-        ui.p.icon(sign, rect(r.x + 10.0, r.y, 14.0, r.h), 13.0, c.text);
-        ui.text(tr("Tools"), rect(r.x + 30.0, r.y, word + 2.0, r.h), 13.0, 400, c.text);
-        ui.spot(r, tr("Tools"), 6.0, Act::Toggle(What::Tools)).alt = Act::Open(What::Menu(Menu::Bar));
-    });
+    if st.cfg.bar.tools {
+        let word = f.sh.measure(tr("Tools"), 13.0, 400, None).0.ceil();
+        f.add(word + 41.0, |ui, r| {
+            // Files let go right here give their path for WSL.
+            let sign = if st.tooled.is_some() {
+                ui.p.fill(r.inset(2.0, 3.0), 7.0, c.good.alpha(0.35));
+                g::CHECK
+            } else if st.dropping && st.on_tools {
+                ui.p.fill(r.inset(2.0, 3.0), 7.0, c.accent);
+                g::COPY
+            } else {
+                g::SHIELD
+            };
+            ui.p.icon(sign, rect(r.x + 10.0, r.y, 14.0, r.h), 13.0, c.text);
+            ui.text(tr("Tools"), rect(r.x + 30.0, r.y, word + 2.0, r.h), 13.0, 400, c.text);
+            ui.spot(r, tr("Tools"), 6.0, Act::Toggle(What::Tools)).alt = Act::Open(What::Menu(Menu::Bar));
+        });
+    }
     f.gap(2.0);
     shelf(f, st);
     if let Some(id) = st.owner.get(&st.active) {

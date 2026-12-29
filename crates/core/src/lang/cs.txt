@@ -566,6 +566,7 @@ Top right = Vpravo nahoře
 Bottom left = Vlevo dole
 Bottom right = Vpravo dole
 Tools = Nástroje
+Paths for WSL, conversions and addresses = Cesty pro WSL, převody a adresy
 Convert what you copied = Převést zkopírované
 Encode = Kódovat
 Decode = Dekódovat

@@ -411,14 +411,42 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let busy = st.net.linking.as_ref().filter(|l| l.0 == d.id).map(|l| l.1);
+                let act = match busy {
+                    Some(_) => Act::None,
+                    None if d.sound => Act::Link(d.id.clone(), !d.connected),
+                    // These connect by themselves. What else there is to do, Windows does.
+                    None => Act::Url("ms-settings:bluetooth".into()),
+                };
+                ui.spot(r, &d.name, 12.0, act).role = Role::Radio(d.connected);
+                let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
+                if d.sound && busy.is_none() {
+                    let label = if d.connected { tr("Disconnect") } else { tr("Connect") };
+                    let w = ui.p.measure(label, 12.0, 600).ceil();
+                    let b = r.cut_right(w + 20.0);
+                    let b = rect(b.x, b.cy() - 13.0, b.w, 26.0);
+                    ui.p.fill(b, 13.0, if d.connected { c.track } else { c.accent });
+                    ui.center(label, b, 12.0, 600, if d.connected { c.text } else { c.on_accent });
+                    r.cut_right(8.0);
+                } else if busy.is_none() {
+                    ui.p.icon(g::RIGHT, r.cut_right(18.0), 11.0, c.faint);
+                }
                 if let Some(b) = d.battery {
                     ui.right(&harbor_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
+                    r.cut_right(8.0);
                 }
+                let (sub, col) = match busy {
+                    Some(true) => (tr("Connecting…"), c.accent),
+                    Some(false) => (tr("Disconnecting…"), c.dim),
+                    None if d.connected => (tr("Connected"), c.dim),
+                    None if st.net.unlinked.as_ref() == Some(&d.id) => (tr("Could not connect"), c.warn),
+                    None => (tr("Paired"), c.dim),
+                };
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(sub, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
             }
         }
         Quick::Sound => {

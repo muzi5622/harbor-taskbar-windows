@@ -24,7 +24,11 @@ pub struct Wifi {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
+    /// Its container, which all parts of Windows know it by.
+    pub id: String,
     pub name: String,
+    /// Makes sound, so it can be connected from here. Others connect by themselves when they are switched on.
+    pub sound: bool,
     pub connected: bool,
     pub battery: Option<u8>,
 }
@@ -46,6 +50,10 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// The device that is being connected, or the other way round.
+    pub linking: Option<(String, bool)>,
+    /// The device with which that did not work last time.
+    pub unlinked: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -55,6 +63,10 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    /// Connect a paired device, or end its connection.
+    Link(String, bool),
+    /// See whether that has worked; so many looks are left.
+    Linked(String, bool, u8),
     WifiPower(bool),
     BluetoothPower(bool),
     Connect(String, Option<String>),
@@ -287,21 +299,30 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
+    const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    let known = crate::headset::known();
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), CONTAINER.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let id = d.Properties().ok()?.Lookup(CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                let id = id.map(|id| format!("{id:?}")).unwrap_or_default();
+                Some(Bluetooth { sound: known.contains(&id), id, name: d.Name().ok()?.to_string(), connected: on, battery: None })
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
     for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
         match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
+            Some(o) => {
+                o.connected |= d.connected;
+                if d.sound && !o.sound {
+                    (o.id, o.sound) = (d.id, true);
+                }
+            }
             None => out.push(d),
         }
     }
@@ -355,7 +376,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
-            let devices = matches!(cmd, Cmd::Devices);
+            let devices = matches!(cmd, Cmd::Devices | Cmd::Linked(..));
+            let mut look = None;
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -390,6 +412,16 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         }
                     }
                 }
+                Cmd::Link(id, on) => {
+                    net.unlinked = None;
+                    if crate::headset::connect(&id, on) {
+                        net.linking = Some((id.clone(), on));
+                        later(&own, 1000, Cmd::Linked(id, on, 12));
+                    } else {
+                        net.unlinked = Some(id);
+                    }
+                }
+                Cmd::Linked(id, on, left) => look = Some((id, on, left)),
                 Cmd::Disconnect => unsafe {
                     if let Some(w) = Wlan::open() {
                         WlanDisconnect(w.handle, &w.interface, None);
@@ -414,6 +446,16 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             if devices {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
+            // Only the last one that was asked for counts.
+            if let Some((id, on, left)) = look.filter(|(id, on, _)| net.linking.as_ref() == Some(&(id.clone(), *on))) {
+                if net.devices.iter().any(|d| d.id == id && d.connected == on) {
+                    net.linking = None;
+                } else if left > 0 && net.bluetooth == Some(true) {
+                    later(&own, 1000, Cmd::Linked(id, on, left - 1));
+                } else {
+                    (net.linking, net.unlinked) = (None, Some(id));
+                }
+            }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
                 post(net.clone());
@@ -435,6 +477,22 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shows what is paired with this computer. With HARBOR_LINK set to a name it connects that one, too.
+    #[test]
+    #[ignore]
+    fn what_is_paired() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let show = || paired().iter().for_each(|d| println!("{} | sound {} | connected {} | {:?} | has id {}", d.name, d.sound, d.connected, d.battery, !d.id.is_empty()));
+        show();
+        let Ok(name) = std::env::var("HARBOR_LINK") else { return };
+        let d = paired().into_iter().find(|d| d.name == name).unwrap();
+        println!("asked: {}", crate::headset::connect(&d.id, !d.connected));
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(1000));
+            println!("connected: {:?}", paired().iter().find(|d| d.name == name).map(|d| d.connected));
+        }
+    }
 
     #[test]
     fn read_again_only_when_our_adapter_finishes_scanning() {

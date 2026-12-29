@@ -4,6 +4,11 @@ What is under a version here becomes the text of its release, and what the progr
 those who use Harbor: what they will notice, in plain words. Up to 0.6.0 this is the history of
 [Smooth](https://github.com/fursonek/smooth), which Harbor is based on.
 
+## 0.7.2
+
+- Bluetooth headphones and speakers can be connected and disconnected with a click under quick settings → Bluetooth.
+  Other devices connect by themselves; a click on one opens the settings of Windows.
+
 ## 0.7.1
 
 - Harbor starts as soon as you sign in. Before, Windows started it only after all your other startup programs.

@@ -65,6 +65,11 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
+/// A Start on the whole screen lies behind the bar, which stays in reach.
+pub fn behind_the_bar(st: &State, w: &What) -> bool {
+    *w == What::Start && views::start::full(st)
+}
+
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -467,12 +472,25 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
+                    let moves = behind_the_bar(st, &s.what) != behind_the_bar(st, &p.what);
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    if moves {
+                        s.glass.root.Parent()?.Children()?.Remove(&s.glass.root)?;
+                        if behind_the_bar(st, &p.what) {
+                            self.bars.Children()?.InsertAtBottom(&s.glass.root)?;
+                        } else {
+                            self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                        }
+                    }
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
-                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    if behind_the_bar(st, &p.what) {
+                        self.bars.Children()?.InsertAtBottom(&s.glass.root)?;
+                    } else {
+                        self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    }
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
@@ -732,12 +750,15 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let behind = self.pop.as_ref().is_some_and(|s| behind_the_bar(st, &s.what));
+        let mut slots = vec![Slot::Menu, Slot::Sheet];
+        slots.extend((!behind).then_some(Slot::Pop));
         // An open panel covers its neighbours.
         let (open, mut rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         // The menu bar lies under what is on it.
         rest.sort_by_key(|b| b.0 == Island::Front);
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
+        slots.extend(behind.then_some(Slot::Pop));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
             let below = || {
@@ -978,7 +999,7 @@ impl Overlay {
             if !keep {
                 let _ = match c {
                     Some(c) => self.bars.Children().and_then(|k| k.Remove(&c.visual)),
-                    None => self.panels.Children().and_then(|k| k.Remove(&s.glass.root)),
+                    None => s.glass.root.Parent().and_then(|p| p.Children()).and_then(|k| k.Remove(&s.glass.root)),
                 };
             }
             keep
@@ -1083,6 +1104,15 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn only_a_start_on_the_whole_screen_lies_behind_the_bar() {
+        let look = harbor_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.edge = harbor_core::config::Edge::Dock;
+        assert!(behind_the_bar(&st, &What::Start) && !behind_the_bar(&st, &What::Home));
+        st.cfg.bar.launchpad = false;
+        assert!(!behind_the_bar(&st, &What::Start));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

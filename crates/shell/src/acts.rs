@@ -496,7 +496,9 @@ impl App {
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
-        match front.filter(|_| !away) {
+        // Start on the whole screen hides the windows, so a click there means going to one, never putting it away.
+        let hidden = self.shown.panel.as_ref().is_some_and(|p| crate::overlay::behind_the_bar(&self.st, &p.what));
+        match front.filter(|_| !away && !hidden) {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);

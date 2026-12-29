@@ -44,6 +44,7 @@ time: choose **More info → Run anyway**. It needs Windows 11 on x64, and no ad
 
 ### Start
 - Opens on the whole screen, like Launchpad, with your pinned apps and all others. **New**
+- The dock and the menu bar stay in view, even when you press `Win` in a full-screen game or video.
 - Type to search apps, files, settings and the web, or to calculate.
 - Press <kbd>Esc</kbd> or click an empty place to close it.
 

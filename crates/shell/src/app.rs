@@ -517,9 +517,13 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Nothing of ours is to be seen because of a game. Start brings the bar with it.
+    fn aside_for_game(&self) -> bool {
+        self.game && self.panel() != Some(&What::Start)
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side.bar());
+        let bar = self.visible && !self.aside_for_game() && self.screens.iter().any(|s| s.side.bar());
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -595,7 +599,7 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side.bar());
+                let bar = self.visible && !self.aside_for_game() && self.screens.iter().any(|s| s.side.bar());
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
@@ -1589,7 +1593,8 @@ impl App {
             // Only the dock hides, and what hangs from the menu bar does not need it.
             let dock = self.st.cfg.bar.dock() && !full;
             let there = [&self.shown.panel, &self.shown.menu].into_iter().flatten().find(|p| p.monitor == id);
-            let wanted = !dock || there.is_some_and(|p| self.st.cfg.bar.low_at(p.from.cy(), s.ctx.h));
+            let start = there.is_some_and(|p| crate::overlay::behind_the_bar(&self.st, &p.what));
+            let wanted = !dock || start || there.is_some_and(|p| self.st.cfg.bar.low_at(p.from.cy(), s.ctx.h));
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.

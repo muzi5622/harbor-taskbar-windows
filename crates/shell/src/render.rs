@@ -494,8 +494,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         match list.first().filter(|_| !whole) {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
-                let covered = list.contains(&What::Start) && views::start::full(st);
-                for (i, r) in all.iter().filter(|_| !covered) {
+                let behind = |w: &What| crate::overlay::behind_the_bar(st, w);
+                if list.iter().any(behind) {
+                    glass(p, st, p.area(), 0.0);
+                    view(p, st, ctx, &What::Start, p.area());
+                }
+                for (i, r) in all.iter() {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(*i);
                     match i {
@@ -510,7 +514,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     }
                     view(p, st, ctx, &what, r);
                 }
-                for x in list.iter().skip(1) {
+                for x in list.iter().skip(1).filter(|x| !behind(x)) {
                     let owner = match x {
                         What::Start | What::Windows(_) => Island::Apps,
                         What::Quick(_) | What::Weather => Island::Status,
@@ -523,13 +527,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                         from.w = 160.0;
                     }
                     let s = views::size(st, sh, ctx, x);
-                    let r = if crate::overlay::in_the_middle(x) {
-                        layout::middle(ctx, s)
-                    } else if *x == What::Start && views::start::full(st) {
-                        rect(0.0, 0.0, s.0, s.1)
-                    } else {
-                        layout::popover(st, ctx, from, s)
-                    };
+                    let r = if crate::overlay::in_the_middle(x) { layout::middle(ctx, s) } else { layout::popover(st, ctx, from, s) };
                     glass(p, st, r, views::radius(st, x, r.h));
                     view(p, st, ctx, x, r);
                 }

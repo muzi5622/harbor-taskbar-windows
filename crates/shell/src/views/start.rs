@@ -96,10 +96,13 @@ fn draw_full(ui: &mut Ui) {
     ui.field(top.center(440.0f32.min(a.w - 48.0), 48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(26.0);
     if searching(st) {
-        let r = rect(a.x, a.y, a.w, a.h.min(560.0) - 24.0).center(840.0f32.min(a.w - 48.0), a.h.min(560.0) - 24.0);
+        a.cut_bottom(crate::layout::reach(st, true) + crate::surface::above_dock(st));
+        let h = a.h.min(560.0) - 24.0;
+        let r = rect(a.x, a.y, a.w, h).center(840.0f32.min(a.w - 48.0), h);
         return results(ui, r);
     }
-    a.cut_bottom(26.0);
+    // The dock stands in front of it, and its icons grow under the pointer.
+    a.cut_bottom(crate::layout::reach(st, true) + crate::surface::above_dock(st) + 8.0);
     let foot = a.cut_bottom(40.0);
     a.cut_bottom(14.0);
     let (cols, tile) = grid(st, a.w);

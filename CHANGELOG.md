@@ -4,6 +4,11 @@ What is under a version here becomes the text of its release, and what the progr
 those who use Harbor: what they will notice, in plain words. Up to 0.6.0 this is the history of
 [Smooth](https://github.com/fursonek/smooth), which Harbor is based on.
 
+## 0.7.4
+
+- Swipe with three fingers on the touchpad to use the switcher of Harbor: sideways switches windows, up shows them all, down
+  shows the desktop. Switch it on under Settings → Shortcuts, and set three-finger swipes to "Nothing" in Windows.
+
 ## 0.7.3
 
 - Tools can be switched off under Settings → Bar → Islands. The menu bar still holds files that you drop on it.

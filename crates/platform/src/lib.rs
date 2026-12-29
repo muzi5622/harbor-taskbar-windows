@@ -20,6 +20,7 @@ pub mod sqlite;
 pub mod stats;
 pub mod taskbar;
 pub mod tools;
+pub mod touchpad;
 pub mod trash;
 pub mod tray;
 pub mod util;

@@ -73,6 +73,10 @@ and 16 languages.
 | <kbd>Win</kbd>+<kbd>N</kbd> | Notifications |
 | <kbd>Win</kbd>+<kbd>V</kbd> | What you copied |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | Windows |
+| Three fingers on the touchpad | Sideways: windows. Up: all of them. Down: the desktop |
+
+The swipes are off at first. Switch on **Settings → Shortcuts → Three-finger swipe**, then choose **Nothing** for three-finger
+swipes in the touchpad settings of Windows; otherwise its own switcher appears too. Without Harbor running, they then do nothing.
 
 ## Holding files on the menu bar (new)
 

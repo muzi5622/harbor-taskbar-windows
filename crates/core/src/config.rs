@@ -197,6 +197,8 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    /// Swipes with three fingers do what they do in Windows, but with our switcher. Off until Windows leaves them to us.
+    pub swipe: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -393,6 +395,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            swipe: false,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,

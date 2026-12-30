@@ -238,6 +238,7 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Hotspot(bool),
     /// Connect a paired device, or end its connection.
     Link(String, bool),
     Connect(String, bool),

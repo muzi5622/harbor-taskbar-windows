@@ -365,6 +365,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
+                if st.net.hotspot.is_some_and(|h| h.on) {
+                    f.icon(g::HOTSPOT, 14.0, c.good);
+                    f.gap(7.0);
+                }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });

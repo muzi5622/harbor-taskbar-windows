@@ -8,6 +8,7 @@ use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
+use windows::Networking::NetworkOperators::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 
@@ -32,6 +33,14 @@ pub struct Bluetooth {
     pub connected: bool,
     pub battery: Option<u8>,
 }
+/// This computer as a Wi-Fi network for others.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Hotspot {
+    pub on: bool,
+    /// How many use it, and how many may.
+    pub guests: u32,
+    pub most: u32,
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
@@ -43,9 +52,16 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// `None`: it cannot be one.
+    pub hotspot: Option<Hotspot>,
+    /// It is being switched on, or off.
+    pub hotspot_turning: Option<bool>,
+    /// That did not work last time.
+    pub hotspot_failed: bool,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
-    /// Windows wants the location permission before it lists networks.
+    /// Windows wants the location permission before it lists networks. `networks` then has those it
+    /// has saved, in range or not, with a signal of 0.
     pub blocked: bool,
     /// The network that could not be joined last time.
     pub failed: Option<String>,
@@ -69,6 +85,11 @@ pub enum Cmd {
     Linked(String, bool, u8),
     WifiPower(bool),
     BluetoothPower(bool),
+    Hotspot(bool),
+    /// Whether that has worked.
+    HotspotDone(bool),
+    /// See who uses it, and whether Windows has switched it off because nobody does.
+    HotspotLook,
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -92,6 +113,51 @@ fn status(n: &mut Net) {
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+}
+
+/// What can be shown when Windows keeps the networks nearby to itself: the one in use, then the saved ones.
+fn without_a_list(saved: Vec<String>, net: &Net) -> Vec<Wifi> {
+    let mut names = saved;
+    if net.wireless && !net.name.is_empty() && !names.contains(&net.name) {
+        names.push(net.name.clone());
+    }
+    let known = |ssid: String| Wifi { profile: ssid.clone(), ssid, signal: 0, secure: true, known: true, connected: false };
+    let mut n = Net { networks: names.into_iter().map(known).collect(), name: net.name.clone(), wireless: net.wireless, bars: net.bars, ..Default::default() };
+    mark(&mut n);
+    n.networks
+}
+/// Which of them is in use, by the name of the connection.
+fn mark(net: &mut Net) {
+    let (name, wireless, bars) = (&net.name, net.wireless, net.bars);
+    for w in &mut net.networks {
+        w.connected = wireless && w.ssid == *name;
+        w.signal = if w.connected { bars as u32 * 25 } else { 0 };
+    }
+    net.networks.sort_by_key(|w| !w.connected);
+}
+
+/// It passes on the connection to the internet, so there is none without one.
+fn tethering() -> Option<NetworkOperatorTetheringManager> {
+    let p = NetworkInformation::GetInternetConnectionProfile().ok()?;
+    let able = NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(&p).is_ok_and(|c| c == TetheringCapability::Enabled);
+    able.then(|| NetworkOperatorTetheringManager::CreateFromConnectionProfile(&p).ok()).flatten()
+}
+fn hotspot(before: Option<Hotspot>) -> Option<Hotspot> {
+    let Some(m) = tethering() else {
+        // Offline for the moment. Its button stays where it is.
+        return before.filter(|_| NetworkInformation::GetInternetConnectionProfile().is_err()).map(|h| Hotspot { on: false, guests: 0, ..h });
+    };
+    let on = m.TetheringOperationalState().is_ok_and(|s| s == TetheringOperationalState::On);
+    Some(Hotspot { on, guests: if on { m.ClientCount().unwrap_or(0) } else { 0 }, most: m.MaxClientCount().unwrap_or(0) })
+}
+/// Takes a few seconds.
+fn turn_hotspot(on: bool) -> bool {
+    let turn = || {
+        let m = tethering()?;
+        let done = if on { m.StartTetheringAsync() } else { m.StopTetheringAsync() };
+        done.ok()?.join().ok()?.Status().ok()
+    };
+    turn().is_some_and(|s| s == TetheringOperationStatus::Success || on && s == TetheringOperationStatus::AlreadyOn)
 }
 
 struct Entry {
@@ -177,7 +243,41 @@ impl Wlan {
     fn read(&self, net: &mut Net) {
         match self.list() {
             Ok(l) => (net.networks, net.blocked) = (l, false),
-            Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
+            Err(e) => {
+                net.blocked = e == ERROR_ACCESS_DENIED.0;
+                if net.blocked {
+                    net.networks = without_a_list(self.saved(), net);
+                }
+            }
+        }
+    }
+    /// The networks Windows has joined before. That is no secret, unlike which ones are near.
+    fn saved(&self) -> Vec<String> {
+        unsafe {
+            let mut l = std::ptr::null_mut();
+            if WlanGetProfileList(self.handle, &self.interface, None, &mut l) != 0 || l.is_null() {
+                return vec![];
+            }
+            let all = std::slice::from_raw_parts((*l).ProfileInfo.as_ptr(), (*l).dwNumberOfItems as usize);
+            let out = all.iter().map(|p| crate::util::text(&p.strProfileName)).filter(|n| !n.is_empty()).collect();
+            WlanFreeMemory(l as _);
+            out
+        }
+    }
+    fn join(&self, profile: &str) -> bool {
+        let name = HSTRING::from(profile);
+        let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
+        unsafe { WlanConnect(self.handle, &self.interface, &c, None) == 0 }
+    }
+    /// Is this the network we are on?
+    fn on(&self, ssid: &str) -> bool {
+        match self.list() {
+            Ok(l) => l.iter().any(|w| w.ssid == ssid && w.connected),
+            Err(_) => {
+                let mut n = Net::default();
+                status(&mut n);
+                n.wireless && n.name == ssid
+            }
         }
     }
     fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
@@ -185,7 +285,11 @@ impl Wlan {
     }
     /// `Some(forget_on_fail)` when a connection attempt started.
     fn connect(&self, ssid: &str, password: Option<&str>) -> Option<bool> {
-        let entries = self.entries().unwrap_or_default();
+        let entries = match self.entries() {
+            Ok(v) => v,
+            // Without a list, those that are saved can still be joined.
+            Err(_) => return (password.is_none() && self.join(ssid)).then_some(false),
+        };
         // Gone since the list was shown.
         let e = entries.iter().find(|e| e.wifi.ssid == ssid)?;
         let save = |xml: String, replace: bool| unsafe {
@@ -210,9 +314,7 @@ impl Wlan {
             }
             None => return None,
         };
-        let name = HSTRING::from(name);
-        let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
-        if unsafe { WlanConnect(self.handle, &self.interface, &c, None) } != 0 {
+        if !self.join(name) {
             if forget_on_fail {
                 self.forget(ssid);
             }
@@ -373,6 +475,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
+        let mut watched = false;
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
@@ -387,6 +490,16 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                // The other requests do not wait for it.
+                Cmd::Hotspot(on) if net.hotspot_turning.is_none() => {
+                    (net.hotspot_turning, net.hotspot_failed) = (Some(on), false);
+                    let send = own.clone();
+                    crate::util::thread("hotspot", move || {
+                        let _ = send.send(Cmd::HotspotDone(turn_hotspot(on)));
+                    });
+                }
+                Cmd::HotspotDone(ok) => (net.hotspot_turning, net.hotspot_failed) = (None, !ok),
+                Cmd::HotspotLook => watched = false,
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -397,8 +510,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::Check(ssid, left, forget_on_fail) => {
                     if let Some(w) = Wlan::open() {
-                        let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
-                        if on {
+                        if w.on(&ssid) {
                             later(&own, 0, Cmd::Scan);
                         } else if left > 0 {
                             later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail));
@@ -432,6 +544,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             status(&mut net);
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
+            net.hotspot = hotspot(net.hotspot);
+            if net.hotspot.is_some_and(|h| h.on) && !watched {
+                watched = true;
+                later(&own, 20_000, Cmd::HotspotLook);
+            }
             if net.wifi != Some(true) {
                 pending = None;
             } else if scan && pending.is_none() {
@@ -441,6 +558,10 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         pending = Scan::start(w, own.clone());
                     }
                 }
+            }
+            if net.blocked {
+                // Nobody else says when this changes.
+                mark(&mut net);
             }
             net.scanning = pending.is_some();
             if devices {
@@ -477,6 +598,45 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_networks_stand_in_when_windows_hides_the_others() {
+        let mut n = Net { name: "Home".into(), wireless: true, bars: 3, blocked: true, ..Default::default() };
+        n.networks = without_a_list(vec!["Library".into(), "Home".into(), "Cafe".into()], &n);
+        let names = |n: &Net| n.networks.iter().map(|w| w.ssid.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&n), ["Home", "Library", "Cafe"]);
+        assert!(n.networks[0].connected && n.networks[0].signal == 75);
+        assert!(n.networks[1..].iter().all(|w| w.known && !w.connected && w.signal == 0));
+        // Another network, or a cable.
+        n.name = "Cafe".into();
+        mark(&mut n);
+        assert_eq!(names(&n)[0], "Cafe");
+        n.wireless = false;
+        mark(&mut n);
+        assert!(n.networks.iter().all(|w| !w.connected));
+        // One that is not saved is still the one in use.
+        let n = Net { name: "Guest".into(), wireless: true, ..Default::default() };
+        assert!(without_a_list(vec![], &n)[0].connected);
+    }
+    #[test]
+    #[ignore = "looks at the Wi-Fi of this computer"]
+    fn what_windows_tells_us_about_wifi() {
+        let mut n = Net::default();
+        status(&mut n);
+        println!("{:?}", hotspot(None));
+        println!("name of {} letters, wireless {}, bars {}", n.name.len(), n.wireless, n.bars);
+        match Wlan::open() {
+            Some(w) => {
+                println!("saved: {}", w.saved().len());
+                println!("list: {:?}", w.list().map(|l| l.len()));
+                println!("scan: {}", unsafe { WlanScan(w.handle, &w.interface, None, None, None) });
+                for _ in 0..6 {
+                    std::thread::sleep(Duration::from_secs(1));
+                    println!("list: {:?}", w.list().map(|l| l.len()));
+                }
+            }
+            None => println!("no adapter"),
+        }
+    }
 
     /// Shows what is paired with this computer. With HARBOR_LINK set to a name it connects that one, too.
     #[test]

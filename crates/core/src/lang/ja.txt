@@ -214,6 +214,7 @@ Open in the browser = ブラウザーで開く
 Search with {} = {} で検索
 Display = ディスプレイ
 Bluetooth and devices = Bluetoothとデバイス
+Mobile hotspot = モバイル ホットスポット
 Wi-Fi = Wi-Fi
 Network and internet = ネットワークとインターネット
 Colours = 色

@@ -54,6 +54,7 @@ time: choose **More info → Run anyway**. It needs Windows 11 on x64, and no ad
 - The anchor at the left has sleep, restart, shut down and **Keep awake**, which stops the PC from going to sleep by
   itself. A cup shows while it is on; click it to switch it off. **New**
 - At the right: system load, Wi-Fi, volume, battery and the clock. Click them for quick settings.
+- Quick settings switch Wi-Fi, Bluetooth and your mobile hotspot. While the hotspot is on, its icon shows in the menu bar. **New**
 - The pill in the middle shows music, timers, notifications and login codes.
 
 ### Hot corners (new)

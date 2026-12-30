@@ -213,6 +213,7 @@ Open in the browser = 브라우저에서 열기
 Search with {} = 검색 엔진 {}
 Display = 디스플레이
 Bluetooth and devices = Bluetooth 및 장치
+Mobile hotspot = 모바일 핫스팟
 Wi-Fi = Wi-Fi
 Network and internet = 네트워크 및 인터넷
 Colours = 색

@@ -212,6 +212,7 @@ Open in the browser = Otevřít v prohlížeči
 Search with {} = Hledat pomocí {}
 Display = Displej
 Bluetooth and devices = Bluetooth a zařízení
+Mobile hotspot = Mobilní hotspot
 Wi-Fi = Wi-Fi
 Network and internet = Síť a internet
 Colours = Barvy

@@ -50,12 +50,17 @@ fn brightness_never_controls_a_different_screen() {
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
+/// Rows of wide tiles. Not every computer can be a hotspot.
+fn switches(st: &State) -> f32 {
+    2.0 + st.net.hotspot.is_some() as u8 as f32
+}
+
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + switches(st) * 70.0 + 4.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -146,15 +151,17 @@ pub fn mode_name(m: Mode) -> &'static str {
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
-    let row = a.cut_top(62.0).columns(2, 8.0);
+    // A desktop PC may have no Bluetooth: then the network has the row to itself.
+    let mut row = a.cut_top(62.0).columns(if n.bluetooth.is_some() { 2 } else { 1 }, 8.0).into_iter();
+    let net = row.next().unwrap();
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
     match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
-            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+            wide(ui, net, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
         }
         w => wide(
             ui,
-            row[0],
+            net,
             net_glyph(st),
             tr("Network"),
             name,
@@ -163,14 +170,28 @@ fn main(ui: &mut Ui, mut a: Rect) {
             w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
         ),
     }
-    let bt = n.bluetooth.unwrap_or(false);
-    let sub = match n.devices.iter().find(|d| d.connected) {
-        _ if n.bluetooth.is_none() => tr("Not available"),
-        _ if !bt => tr("Off"),
-        Some(d) => &d.name,
-        None => tr("On"),
-    };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
+    if let (Some(bt), Some(r)) = (n.bluetooth, n.bluetooth.and_then(|_| row.next())) {
+        let sub = match n.devices.iter().find(|d| d.connected) {
+            _ if !bt => tr("Off"),
+            Some(d) => &d.name,
+            None => tr("On"),
+        };
+        wide(ui, r, g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), Some(Act::Open(What::Quick(Quick::Bluetooth))));
+    }
+    if let Some(h) = n.hotspot {
+        a.cut_top(8.0);
+        let r = a.cut_top(62.0);
+        // Said at once, though it takes a few seconds.
+        let on = n.hotspot_turning.unwrap_or(h.on);
+        let sub = match n.hotspot_turning {
+            Some(_) => "…".into(),
+            None if n.hotspot_failed => tr("That did not work").into(),
+            None if on => format!("{} · {}/{}", tr("On"), h.guests, h.most),
+            None => tr("Off").to_string(),
+        };
+        let act = if n.hotspot_turning.is_some() { Act::None } else { Act::Hotspot(!on) };
+        wide(ui, r, g::HOTSPOT, tr("Mobile hotspot"), &sub, on, act, Some(Act::Url("ms-settings:network-mobilehotspot".into())));
+    }
     a.cut_top(8.0);
     let row = a.cut_top(62.0).columns(2, 8.0);
     let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
@@ -287,6 +308,18 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
+    } else if st.net.blocked && !st.net.networks.is_empty() {
+        // Those nearby are a secret, the ones that are saved are not.
+        let mut r = a.cut_top(56.0);
+        a.cut_top(8.0);
+        ui.card(r);
+        ui.p.icon(g::PLACE, r.cut_left(44.0), 16.0, ui.c.dim);
+        let width = ui.p.measure(tr("Open settings"), 13.0, 600) + 28.0;
+        ui.button(r.cut_right(width + 10.0).center(width - 6.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
+        ui.text(tr("Windows hides the network list"), rect(r.x, r.cy() - 18.0, r.w, 18.0), 12.5, 600, ui.c.text);
+        ui.text(tr("Allow location access for desktop apps"), rect(r.x, r.cy() + 1.0, r.w, 16.0), 11.0, 400, ui.c.dim);
+        let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
+        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));
     } else if st.net.blocked {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
         ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
@@ -387,7 +420,20 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let ask = w.secure && !w.known;
                 ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
                 let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
+                // How strong a saved one is, nobody knows.
+                let far = st.net.blocked && !w.connected;
+                ui.p.icon(
+                    if far { g::WIFI[4] } else { g::WIFI[(w.signal as usize / 25).clamp(1, 4)] },
+                    r.cut_left(20.0),
+                    16.0,
+                    if w.connected {
+                        c.accent
+                    } else if far {
+                        c.faint
+                    } else {
+                        c.text
+                    },
+                );
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);

@@ -214,6 +214,7 @@ Open in the browser = Tarayıcıda aç
 Search with {} = Arama motoru: {}
 Display = Ekran
 Bluetooth and devices = Bluetooth ve cihazlar
+Mobile hotspot = Mobil etkin nokta
 Wi-Fi = Wi-Fi
 Network and internet = Ağ ve internet
 Colours = Renkler

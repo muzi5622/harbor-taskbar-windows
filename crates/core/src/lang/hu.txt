@@ -212,6 +212,7 @@ Open in the browser = Megnyitás böngészőben
 Search with {} = Keresés itt: {}
 Display = Kijelző
 Bluetooth and devices = Bluetooth és eszközök
+Mobile hotspot = Mobil hotspot
 Wi-Fi = Wi-Fi
 Network and internet = Hálózat és internet
 Colours = Színek

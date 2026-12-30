@@ -212,6 +212,7 @@ Open in the browser = Ouvrir dans le navigateur
 Search with {} = Rechercher avec {}
 Display = Affichage
 Bluetooth and devices = Bluetooth et appareils
+Mobile hotspot = Point d’accès mobile
 Wi-Fi = Wi-Fi
 Network and internet = Réseau et Internet
 Colours = Couleurs

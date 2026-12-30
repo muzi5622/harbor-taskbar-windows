@@ -214,6 +214,7 @@ Open in the browser = 在浏览器中打开
 Search with {} = 搜索引擎 {}
 Display = 显示
 Bluetooth and devices = 蓝牙和设备
+Mobile hotspot = 移动热点
 Wi-Fi = Wi-Fi
 Network and internet = 网络和 Internet
 Colours = 颜色

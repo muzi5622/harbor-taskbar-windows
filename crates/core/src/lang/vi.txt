@@ -215,6 +215,7 @@ Open in the browser = Mở trong trình duyệt
 Search with {} = Tìm kiếm với {}
 Display = Màn hình
 Bluetooth and devices = Bluetooth và các thiết bị
+Mobile hotspot = Điểm phát sóng di động
 Wi-Fi = Wi-Fi
 Network and internet = Mạng và internet
 Colours = Màu sắc

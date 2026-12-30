@@ -163,6 +163,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        // A computer without battery, Wi-Fi, Bluetooth and a screen whose brightness it can change.
+        "quick-pc" | "power-pc" => {
+            st.battery = None;
+            st.screens.clear();
+            st.net = os::net::Net { online: true, name: "Network".into(), ..Default::default() };
+            What::Quick(if name == "power-pc" { Quick::Power } else { Quick::Main })
+        }
+        "wifi-hidden" => {
+            st.wifi_ask = None;
+            (st.net.blocked, st.net.failed) = (true, None);
+            for w in &mut st.net.networks {
+                (w.known, w.signal) = (true, if w.connected { 75 } else { 0 });
+            }
+            What::Quick(Quick::Wifi)
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -658,6 +673,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         wifi: Some(true),
         scanning: false,
         bluetooth: Some(true),
+        hotspot: Some(os::net::Hotspot { on: true, guests: 2, most: 8 }),
+        hotspot_turning: None,
+        hotspot_failed: false,
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),

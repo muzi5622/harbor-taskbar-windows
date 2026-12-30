@@ -214,6 +214,7 @@ Open in the browser = 在瀏覽器中開啟
 Search with {} = 搜尋引擎： {}
 Display = 顯示器
 Bluetooth and devices = 藍牙與裝置
+Mobile hotspot = 行動熱點
 Wi-Fi = Wi-Fi
 Network and internet = 網路和網際網路
 Colours = 色彩

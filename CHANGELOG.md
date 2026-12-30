@@ -4,6 +4,13 @@ What is under a version here becomes the text of its release, and what the progr
 those who use Harbor: what they will notice, in plain words. Up to 0.6.0 this is the history of
 [Smooth](https://github.com/fursonek/smooth), which Harbor is based on.
 
+## 0.7.7
+
+- Mobile hotspot has a button in quick settings, with how many devices use it. While it is on, the menu bar shows its icon.
+- When Windows hides the networks nearby because location is off, the Wi-Fi list now shows the one you are on and those you have
+  saved, and you can still switch between them. For new networks, allow location access.
+- On a PC without Bluetooth, quick settings no longer show a Bluetooth button that does nothing.
+
 ## 0.7.6
 
 - Full-screen Start leaves the dock and the menu bar in view, also when you open it over a game or a video. Close it and they

@@ -337,6 +337,11 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Hotspot(on) => {
+                (self.st.net.hotspot_turning, self.st.net.hotspot_failed) = (Some(on), false);
+                let _ = self.to.net.send(net::Cmd::Hotspot(on));
+                self.dirty |= topic::NET;
+            }
             Act::Link(id, on) => {
                 // Said at once, though it takes a few seconds.
                 (self.st.net.linking, self.st.net.unlinked) = (Some((id.clone(), on)), None);

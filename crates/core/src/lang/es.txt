@@ -214,6 +214,7 @@ Open in the browser = Abrir en el navegador
 Search with {} = Buscar con {}
 Display = Pantalla
 Bluetooth and devices = Bluetooth y dispositivos
+Mobile hotspot = Punto de acceso móvil
 Wi-Fi = Wi-Fi
 Network and internet = Red e internet
 Colours = Colores
